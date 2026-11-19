@@ -201,7 +201,7 @@ export default class EventDatabase {
   }
 
   static async removeEvents(events: EventPersistence[]) {
-    if (!EventDatabase.store || events.length === 0) {
+    if (!EventDatabase.context || events.length === 0) {
       return
     }
 

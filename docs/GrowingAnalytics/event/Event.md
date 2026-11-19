@@ -435,6 +435,8 @@ enum EventSenderType {
 
 主 Tracker 为 NewSaaS 且开启 `forceLogin`、本次启动尚未有效 `identify` 时，所有 NewSaaS 发送器（含子 Tracker）在读取数据库批次前返回。首次有效 `identify` 会触发所有 NewSaaS 上下文补发。解锁前生成的 NewSaaS 事件以自动生成的设备 ID 入库，并在 `FORCE_LOGIN_PENDING` 列标记待替换；实际请求传入当前有效设备 ID，由 TaskPool 在 Protobuf/JSON 序列化前只替换带待替换标志事件的 `deviceId` 副本。老版本遗留事件和此前启动已确认身份的事件保留原 ID，数据库原文不变。
 
+查询和批量删除任务都使用应用 Context 独立打开同一个 RDB。初始化期间读出的批次在上报成功后也会按原 UUID 删除。
+
 ```typescript
 class EventSender {
   async sendEvent(gContext?: GrowingContext) {
