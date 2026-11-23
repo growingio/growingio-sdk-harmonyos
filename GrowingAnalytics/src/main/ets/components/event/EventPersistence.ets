@@ -30,7 +30,7 @@ export default class EventPersistence {
   sdkVersion: string
   accountId: string
   dataSourceId: string
-  // 强制登录未解锁时写入：data 中 deviceId 为自动生成的设备 ID，发送时替换为当时的有效设备 ID
+  // 强制登录未解锁时写入，等待首次有效 identify 确认 data 中的 deviceId
   forceLoginPending: boolean
 
   constructor(

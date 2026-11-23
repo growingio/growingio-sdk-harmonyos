@@ -14,6 +14,7 @@ import pageEventTests from './event/PageEvent.test'
 import customEventTests from './event/CustomEvent.test'
 import viewElementEventTests from './event/ViewElementEvent.test'
 import eventPersistenceTests from './event/EventPersistence.test'
+import forceLoginEventStoreTests from './event/ForceLoginEventStore.test'
 import eventSendCycleTests from './event/EventSendCycle.test'
 import circleProtocolTests from './circle/CircleProtocol.test'
 import circleElementTests from './circle/CircleElement.test'
@@ -41,6 +42,7 @@ export default function testsuite() {
   customEventTests()
   viewElementEventTests()
   eventPersistenceTests()
+  forceLoginEventStoreTests()
   eventSendCycleTests()
 
   // Phase 4 · 网络层（URL / Header 生成）

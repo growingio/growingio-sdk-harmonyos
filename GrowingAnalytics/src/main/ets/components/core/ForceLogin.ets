@@ -97,7 +97,7 @@ export default class ForceLogin {
   }
 
   /**
-   * 事件是否需要在发送时替换 deviceId
+   * 事件是否等待首次有效 identify 确认 deviceId
    *
    * 强制登录未解锁时构建的 NewSaaS 事件入库时带待替换标志（数据库独立列，不写入事件数据）；
    * canSend 对 SaaS/CDP 恒为 true，标志只会出现在 NewSaaS 事件中。
@@ -109,8 +109,7 @@ export default class ForceLogin {
   /**
    * 构建事件时使用的设备 ID
    *
-   * 待替换事件写入自动生成的设备 ID，与老版本 SDK 一致：SDK 降级后老版本忽略待替换标志，按设备 ID 原样上报；
-   * 新版本发送时只替换带标志的事件，已带真实 ID 的事件（老版本遗留、此前启动已确认身份）不改写。
+   * 待确认事件先使用自动生成的设备 ID。首次有效 identify 将确认后的 ID 写入带标志的事件。
    */
   static getEventDeviceId(context: GrowingContext): string {
     if (ForceLogin.isPending(context)) {
@@ -120,7 +119,7 @@ export default class ForceLogin {
   }
 
   /**
-   * 发送时替换待替换事件 deviceId 所用的值；SaaS/CDP 事件不会带标志，返回空字符串表示无需替换
+   * 关闭强制登录后仍有待确认事件时，发送副本使用的 deviceId
    */
   static getPendingReplacement(context: GrowingContext): string {
     if (context.config.mode != ConfigMode.NewSaaS) {

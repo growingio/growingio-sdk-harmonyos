@@ -301,12 +301,16 @@ export default class AnalyticsCore implements GrowingAnalyticsInterface {
     if (!ForceLogin.identify(deviceId)) {
       return
     }
-    for (let tracker of AnalyticsCore.trackers) {
-      // 强制登录由主 Tracker 配置决定，解锁后所有 NewSaaS Tracker 统一补发
-      if (tracker.context.config.mode == ConfigMode.NewSaaS) {
-        EventSender.sendEvent(tracker.context)
+    EventDatabase.identifyPendingEvents(AnalyticsCore.core.getDeviceId()).then((confirmed: boolean) => {
+      if (!confirmed) {
+        return
       }
-    }
+      for (let tracker of AnalyticsCore.trackers) {
+        if (tracker.context.config.mode == ConfigMode.NewSaaS) {
+          EventSender.sendEvent(tracker.context)
+        }
+      }
+    })
   }
 
   getDeviceId(): string {

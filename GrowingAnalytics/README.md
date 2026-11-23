@@ -256,7 +256,8 @@ GrowingAnalytics.cleanLoginUserId()
 
 开启 `config.forceLogin = true` 后，在获取到访问用户 ID（如用户登录）时调用，用该 ID 作为设备 ID 并开始上报
 
-- 每次 App 启动都需要调用一次；本次启动调用前，事件照常采集入库但不上报，调用后立即补发，并统一使用该访问用户 ID
+- 每次以强制登录模式启动都需要调用一次。SDK 将待确认事件的访问用户 ID 批量写入数据库，再开始补发
+- 已确认的事件在重试和后续启动时使用本次写入的访问用户 ID
 - 每次启动只有首次有效调用生效；SDK 需已初始化，且仅在开启 `forceLogin` 时有效
 - 访问用户 ID 会被持久化，之后的启动在调用 `identify` 前，`getDeviceId()` 返回上次设置的值
 - 未上报的事件超过 `dataValidityPeriod`（默认 7 天）会被清理，长期不调用 `identify` 会导致这部分数据丢失

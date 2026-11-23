@@ -28,7 +28,7 @@ export function processEvents(
 | `useProtobuf` | `boolean` | 是否使用 Protobuf 序列化 |
 | `compressEnabled` | `boolean` | 是否启用 Snappy 压缩 |
 | `mergeSaaSClick` | `boolean` | 是否启用 SaaS 点击合并（仅 JSON 分支生效，默认 `false`） |
-| `pendingDeviceIdReplacement` | `string` | NewSaaS 当前有效设备 ID；非空时把 `forceLoginPending` 为 `true` 的事件复制并替换 `deviceId`，其他事件不改写 |
+| `pendingDeviceIdReplacement` | `string` | NewSaaS 当前有效设备 ID，用于构造仍带待确认标志的事件的发送副本 |
 
 **返回值：**
 - `serialize: ArrayBuffer`：序列化并按配置压缩后的请求体。

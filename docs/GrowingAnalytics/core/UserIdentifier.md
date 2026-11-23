@@ -464,15 +464,15 @@ GrowingAnalytics.identify('visitor-id')
 
 - 未调用有效 `identify` 前，事件继续生成和入库，但 NewSaaS 发送器不读取批次、不发起请求。
 - 强制登录只由主 Tracker 配置决定，NewSaaS 子 Tracker 跟随主 Tracker 阻塞与解锁（与 Web SDK 一致）。
-- 首次有效 `identify` 统一设置所有 NewSaaS 实例的访问用户 ID，并触发全部 NewSaaS 上下文补发。
+- 首次有效 `identify` 统一设置所有 NewSaaS Tracker 的访问用户 ID，并在待确认事件的身份写入数据库后触发补发。
 - 校验与 Web SDK 一致：非空字符串即有效，不 trim，超过 1000 字符截断。每次启动只接受首次有效调用。
 - 截断按 UTF-16 单元计数；第 1000 个单元是代理对高位时在其前截断（截为 999 个单元），不拆开 emoji 等代理对字符，与 iOS 一致。
 - 动态访问用户 ID 使用 `growing_identify_device_id` 独立持久化，不覆盖自动生成的 `growing_device_id`。
 - 解锁状态只在当前进程有效；下次强制登录启动仍需调用 `identify`。
-- 解锁前构建的 NewSaaS 事件以**自动生成的设备 ID** 作为 `deviceId` 入库，同时在事件表独立列 `FORCE_LOGIN_PENDING` 写入 1（待替换标志不进入事件数据）；解锁后构建的事件直接使用当前有效访问用户 ID。
-- 发送时只在 TaskPool 中把带待替换标志事件的 `deviceId` 副本替换为当前有效设备 ID（已保存的访问用户 ID，否则为自动生成的设备 ID），数据库原文不变。
-- 已带真实 ID 的事件不改写：老版本 SDK 遗留事件保留自动生成的设备 ID，此前启动 `identify` 后生成的事件保留当时的访问用户 ID。
-- SDK 降级兼容：老版本 SDK 忽略 `FORCE_LOGIN_PENDING` 列，待替换事件按自动生成的设备 ID 原样上报，与老版本自身行为一致；老版本写入的行取列默认值 0。
+- 解锁前构建的 NewSaaS 事件使用自动生成的设备 ID，并以 `FORCE_LOGIN_PENDING = 1` 标记待确认状态。解锁后构建的事件直接使用当前访问用户 ID。
+- SDK 在 TaskPool 中用单条 SQL 为待确认的事件写入访问用户 ID，并把相应标记置为 0。尚未提交插入的待确认事件直接以已确认的身份入库。
+- 发送器根据已入库的 `deviceId` 补发已确认事件。同一条记录在重试和后续启动时继续使用这个 ID。
+- SDK 降级后，老版本按 `DATA` 中的 `deviceId` 上报，新增记录使用标记列的默认值 0。
 - 解锁前公开接口 `getDeviceId()` 返回已保存的访问用户 ID 或自动生成的设备 ID。
 - SaaS/CDP 不使用该访问用户 ID，也不受强制登录开关影响。
 

@@ -258,7 +258,7 @@ static startCore(context: Context, config: GrowingConfig) {
 }
 ```
 
-初始化完成通知发出前，核心实例已标记为就绪。插件可在 `onSDKDidInitialize` 中调用 `GrowingAnalytics.identify`，解除 NewSaaS 强制登录阻塞；`onSDKWillInitialize` 中的调用仍被忽略。
+初始化完成通知发出前，核心实例已标记为就绪。SDK 从 `onSDKDidInitialize` 开始接受插件调用 `GrowingAnalytics.identify`，登记访问用户 ID 并异步确认待上报事件。此时数据库可能仍在初始化，批量更新会等待其完成。
 
 ### 插件注册策略
 
@@ -403,16 +403,20 @@ static identify(deviceId: string): void {
   if (!ForceLogin.identify(deviceId)) {
     return
   }
-  for (let tracker of AnalyticsCore.trackers) {
-    // 强制登录由主 Tracker 配置决定，解锁后所有 NewSaaS Tracker 统一补发
-    if (tracker.context.config.mode == ConfigMode.NewSaaS) {
-      EventSender.sendEvent(tracker.context)
+  EventDatabase.identifyPendingEvents(AnalyticsCore.core.getDeviceId()).then((confirmed: boolean) => {
+    if (!confirmed) {
+      return
     }
-  }
+    for (let tracker of AnalyticsCore.trackers) {
+      if (tracker.context.config.mode == ConfigMode.NewSaaS) {
+        EventSender.sendEvent(tracker.context)
+      }
+    }
+  })
 }
 ```
 
-仅主 Tracker 为 NewSaaS 且开启 `forceLogin` 时接受首次有效输入。与 Web SDK 一致，强制登录只由主 Tracker 配置决定：所有 NewSaaS 子 Tracker 跟随主 Tracker 阻塞与解锁，子 Tracker 自身的 `forceLogin` 不生效（`startSubTracker` 时与主 Tracker 不一致会输出 warn 日志）。解锁后遍历所有 NewSaaS 上下文并立即尝试补发；SaaS 和 CDP 不触发额外发送。
+仅主 Tracker 为 NewSaaS 且开启 `forceLogin` 时接受首次有效输入。所有 NewSaaS 子 Tracker 跟随主 Tracker 的强制登录配置，配置值不一致时 `startSubTracker` 会输出警告日志。待确认事件在后台提交身份更新后，SDK 触发各 NewSaaS Tracker 补发。若更新失败，下一次尝试发送时使用本次访问用户 ID 重试更新。
 
 ---
 

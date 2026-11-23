@@ -184,7 +184,7 @@ class EventBuilder {
     event.sdkVersion = SDK_VERSION
 
     // 3. 设备信息
-    // 强制登录未解锁时写入自动生成的设备 ID（入库时另记待替换标志），否则为当前有效设备 ID
+    // 强制登录未解锁时先使用自动生成的设备 ID，入库时记录待确认标志
     event.deviceId = ForceLogin.getEventDeviceId(context)
     event.platform = DeviceInfo.platform
     event.platformVersion = DeviceInfo.platformVersion
@@ -332,7 +332,7 @@ class EventPersistence {
   sdkVersion: string     // SDK 版本
   accountId: string      // 项目 ID
   dataSourceId: string   // 数据源 ID
-  forceLoginPending: boolean  // 强制登录待替换标志，对应事件表 FORCE_LOGIN_PENDING 列
+  forceLoginPending: boolean  // 强制登录待确认标志，对应事件表 FORCE_LOGIN_PENDING 列
 
   static fromEvent<T extends Event>(
     event: T,
@@ -367,15 +367,15 @@ class EventPersistence {
 }
 ```
 
-### 强制登录待替换列
+### 强制登录待确认列
 
 事件表 `EVENTS` 包含 `FORCE_LOGIN_PENDING INTEGER NOT NULL DEFAULT 0` 列：
 
 - 新建表时直接包含该列；老版本创建的表在 `initDatabase` 中通过 `PRAGMA table_info` 检测列名，缺失时执行 `ALTER TABLE ... ADD COLUMN` 补齐（`duplicate column` 错误视为已存在）。
-- 只有待替换事件写入该列（值为 1），普通事件依赖默认值 0。
-- 补列失败时 `forceLoginPendingColumnReady` 为 `false`：写入时去掉该列，事件按入库时的自动生成设备 ID 上报，不影响写入。
-- 读取不依赖 `forceLoginPendingColumnReady`：`queryEventsTask` 按结果集实际列名（`columnNames`）判断该列是否存在。`initDatabase` 未 await，`identify` 可能在数据库初始化完成前触发发送，此时仍能正确读到此前启动遗留的待替换标志。
-- SDK 降级后老版本忽略该列，待替换事件按自动生成的设备 ID 上报；再次升级时列已存在，老版本写入的行为 0。
+- 待确认事件写入 1，普通事件使用默认值 0。
+- 补列失败时，SDK 写入事件时省略标记列，发送时使用入库的 `deviceId`。
+- 首次有效 `identify` 等待已提交的待确认记录入库及数据库初始化完成，再通过单条 SQL 同时更新 `DATA.deviceId` 和 `FORCE_LOGIN_PENDING = 0`。启动缓存和之后才提交插入的待确认事件在写入时直接使用已确认的 ID。
+- 查询任务按结果集中的列名读取标记。降级期间，老版本 SDK 使用 `DATA` 中的设备 ID 上报，新增记录使用该列的默认值 0。
 
 ### 持久化流程
 
@@ -433,7 +433,7 @@ enum EventSenderType {
 
 ### 发送流程
 
-主 Tracker 为 NewSaaS 且开启 `forceLogin`、本次启动尚未有效 `identify` 时，所有 NewSaaS 发送器（含子 Tracker）在读取数据库批次前返回。首次有效 `identify` 会触发所有 NewSaaS 上下文补发。解锁前生成的 NewSaaS 事件以自动生成的设备 ID 入库，并在 `FORCE_LOGIN_PENDING` 列标记待替换；实际请求传入当前有效设备 ID，由 TaskPool 在 Protobuf/JSON 序列化前只替换带待替换标志事件的 `deviceId` 副本。老版本遗留事件和此前启动已确认身份的事件保留原 ID，数据库原文不变。
+主 Tracker 为 NewSaaS 且开启 `forceLogin` 时，所有 NewSaaS 发送器（含子 Tracker）等待本次启动首次有效 `identify` 和身份更新提交。更新失败后，由后续发送触发重试。已确认的事件使用落盘的 `deviceId` 补发。若关闭强制登录后仍有标记为 1 的事件，序列化时会用当前有效设备 ID 构造发送副本。
 
 查询和批量删除任务都使用应用 Context 独立打开同一个 RDB。初始化期间读出的批次在上报成功后也会按原 UUID 删除。
 

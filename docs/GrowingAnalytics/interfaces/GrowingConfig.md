@@ -168,7 +168,7 @@ let config = new GrowingConfig().CDP(
 
 ### 强制登录模式（仅 NewSaaS）
 
-`forceLogin=true` 时，SDK 继续采集并持久化事件，但暂停 NewSaaS 网络上报。调用 `GrowingAnalytics.identify(deviceId)` 后，首次有效访问用户 ID 会写入后续事件，并替换解锁前生成的待上报 NewSaaS 事件的 `deviceId` 后补发；老版本遗留及此前启动已确认身份的事件保留原 ID。
+`forceLogin=true` 时，SDK 继续采集并持久化事件，NewSaaS 上报等待首次有效 `GrowingAnalytics.identify(deviceId)`。SDK 在后台将访问用户 ID 写入待确认事件，然后补发。后续新事件直接使用这个访问用户 ID。
 
 ```typescript
 let config = new GrowingConfig().NewSaaS('accountId', 'dataSourceId', 'urlScheme')
