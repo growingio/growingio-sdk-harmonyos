@@ -168,13 +168,10 @@ export default class EventDatabase {
 
     try {
       await EventDatabase.flushCacheIfNeeded()
-      if (event.forceLoginPending && EventDatabase.pendingIdentity.deviceId.length > 0) {
-        await EventDatabase.insertBatch([valueBucket])
-      } else {
-        const bucket = prepareEventBucket(valueBucket, EventDatabase.forceLoginPendingColumnReady, '')
-        const insert = EventDatabase.store.insert(EventDatabase.tableName, bucket)
-        await EventDatabase.pendingIdentity.awaitInsert(insert, event.forceLoginPending)
-      }
+      const deviceId = EventDatabase.pendingIdentity.deviceId
+      const bucket = prepareEventBucket(valueBucket, EventDatabase.forceLoginPendingColumnReady, deviceId)
+      const insert = EventDatabase.store.insert(EventDatabase.tableName, bucket)
+      await EventDatabase.pendingIdentity.awaitInsert(insert, event.forceLoginPending && deviceId.length === 0)
       LogUtil.info(() => 'Write event to disk = ' + JSON.stringify(JSON.parse(event.data), null, 4))
     } catch (e) {
       LogUtil.error(() => "Failed to write event to disk. code = " + e.code + ", message = " + e.message)
