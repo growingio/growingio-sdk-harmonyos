@@ -6,6 +6,8 @@
     "pages/GeneralProps",
     "pages/Track",
     "pages/Hybrid",
-    "pages/ForceLogin"
+    "pages/ForceLogin",
+    "pages/ViewImpression",
+    "pages/ViewImpressionDetail"
   ]
 }

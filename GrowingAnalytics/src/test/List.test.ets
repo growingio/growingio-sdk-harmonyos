@@ -19,6 +19,7 @@ import forceLoginEventStoreTests from './event/ForceLoginEventStore.test'
 import eventSendCycleTests from './event/EventSendCycle.test'
 import circleProtocolTests from './circle/CircleProtocol.test'
 import circleElementTests from './circle/CircleElement.test'
+import viewImpressionTests from './autotrack/ViewImpression.test'
 import forceLoginTests from './core/ForceLogin.test'
 import analyticsCoreTests from './core/AnalyticsCore.test'
 
@@ -55,5 +56,7 @@ export default function testsuite() {
 
   circleProtocolTests()
   circleElementTests()
+
+  viewImpressionTests()
   analyticsCoreTests()
 }

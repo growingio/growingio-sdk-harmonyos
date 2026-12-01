@@ -90,6 +90,10 @@ struct Index {
         .onClick(() => {
           this.getUIContext().getRouter().pushUrl({ url: 'pages/ForceLogin' })
         }).margin({ top: 15 })
+      Button('viewImpression')
+        .onClick(() => {
+          this.getUIContext().getRouter().pushUrl({ url: 'pages/ViewImpression' })
+        }).margin({ top: 15 })
     }
     .width('100%')
     .height('100%')

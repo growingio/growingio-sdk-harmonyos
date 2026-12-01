@@ -7,7 +7,7 @@
 - `src/main/ets/components/interfaces/`：公开 API 与配置。
 - `src/main/ets/components/core/`：初始化、上下文、用户标识、Session、网络和平台适配。
 - `src/main/ets/components/event/`：事件构建、持久化与发送。
-- `src/main/ets/components/autotrack/`：页面和点击自动采集。
+- `src/main/ets/components/autotrack/`：页面、点击和元素曝光自动采集。
 - `src/main/ets/components/hybrid/`，以及 core 中的 Hybrid / Flutter：外部入口适配。
 - `src/test/`：Hypium 单元测试，新增测试文件在 `List.test.ets` 注册。
 
@@ -20,6 +20,7 @@
 5. 事件成功上报后删除，失败保留重试；注意并发发送和事件顺序，避免重复上报。
 6. 公开 API 仅通过 `index.ets` 导出，并同步声明、`obfuscation-rules.txt`、公开文档和测试。
 7. 行为变化时同步 `../docs/GrowingAnalytics/` 中对应文档，不在本文件重复维护 API 清单。
+8. 元素曝光仅支持 NewSaaS，受 `autotrackEnabled` 和 `viewImpressionEnabled` 控制。
 
 API 与行为以源码及以下文档为准：
 
@@ -27,6 +28,7 @@ API 与行为以源码及以下文档为准：
 - `../docs/GrowingAnalytics/interfaces/GrowingConfig.md`
 - `../docs/GrowingAnalytics/core/AnalyticsCore.md`
 - `../docs/GrowingAnalytics/event/Event.md`
+- `../docs/GrowingAnalytics/autotrack/ViewImpression.md`
 
 ## 验证
 
