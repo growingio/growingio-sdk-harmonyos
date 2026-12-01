@@ -78,24 +78,22 @@ export default class Network {
   // 初始化网络模块
   static initNetwork(context: GrowingContext)
 
-  // 发送事件请求，返回响应和实际发送副本
+  // 发送事件请求
   static async request(
     events: EventPersistence[],
     urlPath: string,
     context: GrowingContext,
-    mergeSaaSClick: boolean = false,
-    pendingDeviceIdReplacement: string = ''
-  ): Promise<NetworkResponse>
+    mergeSaaSClick: boolean = false
+  ): Promise<rcp.Response>
 
-  // 生成 HTTP 请求，同时保留 TaskPool 返回的实际发送副本
+  // 生成 HTTP 请求
   static async generateRequest(
     time: number,
     url: string,
     events: EventPersistence[],
     context: GrowingContext,
-    mergeSaaSClick: boolean = false,
-    pendingDeviceIdReplacement: string = ''
-  ): Promise<GeneratedRequest>
+    mergeSaaSClick: boolean = false
+  ): Promise<rcp.Request>
 
   // 生成请求头
   static generateHeaders(
@@ -136,28 +134,21 @@ static async request(
   events: EventPersistence[],
   urlPath: string,
   context: GrowingContext,
-  mergeSaaSClick: boolean = false,
-  pendingDeviceIdReplacement: string = ''
-): Promise<NetworkResponse> {
+  mergeSaaSClick: boolean = false
+): Promise<rcp.Response> {
   if (!Network.session) {
     return Promise.reject(new Error('Network session not initialized'))
   }
 
   let curTime = Date.now()
   let url = Network.generateUrl(curTime, urlPath, context)
-  let generated: GeneratedRequest
   try {
-    generated = await Network.generateRequest(
-      curTime, url, events, context, mergeSaaSClick, pendingDeviceIdReplacement
-    )
+    let request = await Network.generateRequest(curTime, url, events, context, mergeSaaSClick)
+    return Network.session.fetch(request)
   } catch (error) {
     LogUtil.error(() => 'Failed to generate request: ' + error)
     return Promise.reject(error)
   }
-
-  let response = await Network.session.fetch(generated.request)
-  let result: NetworkResponse = { response: response, sentEvents: generated.sentEvents }
-  return result
 }
 ```
 
@@ -219,26 +210,24 @@ static async generateRequest(
   url: string,
   events: EventPersistence[],
   context: GrowingContext,
-  mergeSaaSClick: boolean = false,
-  pendingDeviceIdReplacement: string = ''
-): Promise<GeneratedRequest> {
+  mergeSaaSClick: boolean = false
+): Promise<rcp.Request> {
   let useProtobuf = context.config.useProtobuf
   if (context.config.mode == ConfigMode.SaaS) {
     useProtobuf = false
   }
 
   let processTask = new taskpool.Task(
-    processEvents, events, useProtobuf, context.config.compressEnabled, mergeSaaSClick, pendingDeviceIdReplacement
+    processEvents, events, useProtobuf, context.config.compressEnabled, mergeSaaSClick
   )
-  let processed: ProcessEventsResult
+  let serialize: ArrayBuffer
   try {
-    processed = await taskpool.execute(processTask) as ProcessEventsResult
+    serialize = await taskpool.execute(processTask) as ArrayBuffer
   } catch (error) {
     LogUtil.error(() => 'Failed to execute taskpool task: ' + error)
     return Promise.reject(error)
   }
 
-  let serialize = processed.serialize
   if (context.config.encryptEnabled) {
     serialize = Util.encrypt(serialize, time)
   }
@@ -246,12 +235,9 @@ static async generateRequest(
   let headers = Network.generateHeaders(time, useProtobuf, context)
   let request = new rcp.Request(url, "POST", headers, serialize)
   // 省略 request.configuration 的超时与 tracing 配置
-  let result: GeneratedRequest = { request: request, sentEvents: processed.sentEvents }
-  return result
+  return request
 }
 ```
-
-`GeneratedRequest` 同时携带请求对象和 `processed.sentEvents`。后者是 TaskPool 中实际用于序列化的事件副本，最终由 `Network.request()` 透传给 `EventSender`，供发送完成回调使用。
 
 ### processEvents 并发任务
 
@@ -264,14 +250,9 @@ export function processEvents(
   events: EventPersistence[],
   useProtobuf: boolean,
   compressEnabled: boolean,
-  mergeSaaSClick: boolean = false,
-  pendingDeviceIdReplacement: string = ''
-): ProcessEventsResult {
+  mergeSaaSClick: boolean = false
+): ArrayBuffer {
   let serialize: ArrayBuffer = new ArrayBuffer(0)
-  if (pendingDeviceIdReplacement.length > 0) {
-    // 仅复制 forceLoginPending 为 true 的事件并替换 deviceId，保留 UUID 和数据库原对象
-    ...
-  }
   if (useProtobuf) {
     // event_pb.EventV3Dto.fromObject → EventV3List.encode().finish()
     ...
@@ -285,8 +266,7 @@ export function processEvents(
   if (compressEnabled) {
     serialize = snappy.compress(serialize) as ArrayBuffer
   }
-  let result: ProcessEventsResult = { serialize: serialize, sentEvents: events }
-  return result
+  return serialize
 }
 ```
 

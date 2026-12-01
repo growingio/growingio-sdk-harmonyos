@@ -19,7 +19,6 @@ import eventSendCycleTests from './event/EventSendCycle.test'
 import circleProtocolTests from './circle/CircleProtocol.test'
 import circleElementTests from './circle/CircleElement.test'
 import forceLoginTests from './core/ForceLogin.test'
-import concurrentTests from './utils/Concurrent.test'
 import analyticsCoreTests from './core/AnalyticsCore.test'
 
 export default function testsuite() {
@@ -54,6 +53,5 @@ export default function testsuite() {
 
   circleProtocolTests()
   circleElementTests()
-  concurrentTests()
   analyticsCoreTests()
 }

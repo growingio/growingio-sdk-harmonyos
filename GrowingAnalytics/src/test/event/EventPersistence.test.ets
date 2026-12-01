@@ -1,7 +1,10 @@
 import { describe, it, expect } from '@ohos/hypium'
+import VisitEvent from '../../main/ets/components/event/VisitEvent'
 import EventPersistence from '../../main/ets/components/event/EventPersistence'
 import Util from '../../main/ets/components/utils/Util'
 import { AttributesType } from '../../main/ets/components/utils/Constants'
+import { ConfigMode } from '../../main/ets/components/interfaces/GrowingConfig'
+import { buildFakeContext } from '../helpers/TestBuilders'
 import { JsonParser } from '../helpers/JsonParser'
 
 // ─── 测试用事件数据接口（模块顶层声明，符合 ArkTS arkts-no-untyped-obj-literals 规则）
@@ -104,12 +107,18 @@ export default function eventPersistenceTests() {
       expect(page.eventType).assertEqual('PAGE')
     })
 
-    it('强制登录待替换标志默认为 false，显式传入时保留', 0, () => {
-      let normal = EventPersistence.fromDatabase('u', '{}', 'CUSTOM', '2.8.0', 'a', 'd')
+    it('fromEvent 支持显式传入强制登录待替换标志，fromDatabase 默认为 false', 0, () => {
+      let fromDb = EventPersistence.fromDatabase('u', '{}', 'CUSTOM', '2.8.0', 'a', 'd')
+      expect(fromDb.forceLoginPending).assertFalse()
+
+      let ctx = buildFakeContext(ConfigMode.NewSaaS)
+      let event = new VisitEvent()
+      let normal = EventPersistence.fromEvent(event, ctx)
       expect(normal.forceLoginPending).assertFalse()
 
-      let pending = EventPersistence.fromDatabase('u', '{}', 'CUSTOM', '2.8.0', 'a', 'd', true)
+      let pending = EventPersistence.fromEvent(event, ctx, true)
       expect(pending.forceLoginPending).assertTrue()
+      expect(new JsonParser(pending.data).hasKey('forceLoginPending')).assertFalse()
     })
   })
 

@@ -106,5 +106,16 @@ export default function forceLoginEventStoreTests() {
       expect(afterIdentify['DATA']).assertEqual('{"deviceId":"visitor-A"}')
       expect(afterIdentify[EVENTS_COLUMN_FORCE_LOGIN_PENDING] === undefined).assertTrue()
     })
+
+    it('同一有效设备 ID 重复 confirm 共用已完成结果，关闭强制登录时可确认遗留事件', 0, async () => {
+      const writtenIds: string[] = []
+      const identity = new PendingEventIdentity(async (deviceId: string) => {
+        writtenIds.push(deviceId)
+      })
+
+      expect(await identity.confirm('generated-device')).assertTrue()
+      expect(await identity.confirm('generated-device')).assertTrue()
+      expect(writtenIds.join(',')).assertEqual('generated-device')
+    })
   })
 }

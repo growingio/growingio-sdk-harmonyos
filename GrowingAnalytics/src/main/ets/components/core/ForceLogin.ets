@@ -118,16 +118,6 @@ export default class ForceLogin {
     return ForceLogin.getDeviceId(context)
   }
 
-  /**
-   * 关闭强制登录后仍有待确认事件时，发送副本使用的 deviceId
-   */
-  static getPendingReplacement(context: GrowingContext): string {
-    if (context.config.mode != ConfigMode.NewSaaS) {
-      return ''
-    }
-    return ForceLogin.getDeviceId(context)
-  }
-
   static _reset() {
     ForceLogin.identifiedDeviceId = ''
     ForceLogin.unlocked = false

@@ -38,7 +38,13 @@ export class PendingEventIdentity {
   }
 
   confirm(deviceId: string): Promise<boolean> {
-    this.identifiedDeviceId = deviceId
+    if (deviceId.length === 0) {
+      return Promise.resolve(true)
+    }
+    if (this.identifiedDeviceId !== deviceId) {
+      this.identifiedDeviceId = deviceId
+      this.confirmation = undefined
+    }
     return this.waitForConfirmation()
   }
 
@@ -50,6 +56,12 @@ export class PendingEventIdentity {
       this.confirmation = this.rewriteAfterPendingInserts()
     }
     return this.confirmation
+  }
+
+  _reset(): void {
+    this.identifiedDeviceId = ''
+    this.confirmation = undefined
+    this.pendingInserts.clear()
   }
 
   async awaitInsert<T>(insert: Promise<T>, isPending: boolean): Promise<void> {
@@ -95,11 +107,32 @@ export function prepareEventBucket(
     }
   })
   if (deviceId.length > 0) {
-    const data = JSON.parse(bucket['DATA'] as string) as EventDeviceId
-    data.deviceId = deviceId
-    prepared['DATA'] = JSON.stringify(data)
+    try {
+      const data = JSON.parse(bucket['DATA'] as string) as EventDeviceId
+      data.deviceId = deviceId
+      prepared['DATA'] = JSON.stringify(data)
+    } catch (e) {
+      LogUtil.error(() => 'Failed to rewrite pending event deviceId: ' + e.message)
+    }
   }
   return prepared
+}
+
+export async function hasPendingForceLoginEvents(
+  store: relationalStore.RdbStore,
+  tableName: string
+): Promise<boolean> {
+  if (!await hasForceLoginPendingColumn(store, tableName)) {
+    return false
+  }
+  const result = await store.querySql(
+    'SELECT 1 FROM ' + tableName + ' WHERE ' + EVENTS_COLUMN_FORCE_LOGIN_PENDING + ' = 1 LIMIT 1'
+  )
+  try {
+    return result.goToNextRow()
+  } finally {
+    result.close()
+  }
 }
 
 export async function hasForceLoginPendingColumn(

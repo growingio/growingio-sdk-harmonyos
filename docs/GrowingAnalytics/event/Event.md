@@ -184,8 +184,6 @@ class EventBuilder {
     event.sdkVersion = SDK_VERSION
 
     // 3. 设备信息
-    // 强制登录未解锁时先使用自动生成的设备 ID，入库时记录待确认标志
-    event.deviceId = ForceLogin.getEventDeviceId(context)
     event.platform = DeviceInfo.platform
     event.platformVersion = DeviceInfo.platformVersion
     event.screenHeight = DeviceInfo.screenHeight
@@ -229,7 +227,12 @@ class EventBuilder {
     }
     event.attributes = Util.serializableAttributes(attributes)
 
-    // 9. 事件序列号
+    // 9. 设备 ID 与强制登录待确认快照（在动态通用属性回调后读取，保证重入 identify 时一致）
+    let forceLoginPending = ForceLogin.isPending(context)
+    event.deviceId = forceLoginPending ? DeviceInfo.deviceId : ForceLogin.getDeviceId(context)
+    EventBuilder._pendingEvents.set(event, forceLoginPending)
+
+    // 10. 事件序列号
     event.eventSequenceId = EventBuilder.updateEventSequenceId(context)
 
     return event
@@ -374,8 +377,8 @@ class EventPersistence {
 - 新建表时直接包含该列；老版本创建的表在 `initDatabase` 中通过 `PRAGMA table_info` 检测列名，缺失时执行 `ALTER TABLE ... ADD COLUMN` 补齐（`duplicate column` 错误视为已存在）。
 - 待确认事件写入 1，普通事件使用默认值 0。
 - 补列失败时，SDK 写入事件时省略标记列，发送时使用入库的 `deviceId`。
-- 首次有效 `identify` 等待已提交的待确认记录入库及数据库初始化完成，再通过单条 SQL 同时更新 `DATA.deviceId` 和 `FORCE_LOGIN_PENDING = 0`。启动缓存和之后才提交插入的待确认事件在写入时直接使用已确认的 ID。
-- 查询任务按结果集中的列名读取标记。降级期间，老版本 SDK 使用 `DATA` 中的设备 ID 上报，新增记录使用该列的默认值 0。
+- 首次有效 `identify`（以及关闭强制登录后首次读取 NewSaaS 事件）等待已提交的待确认记录入库及数据库初始化完成，检测存在待确认行时通过单条 SQL 同时更新 `DATA.deviceId` 和 `FORCE_LOGIN_PENDING = 0`。启动缓存和之后才提交插入的待确认事件在写入时直接使用已确认的 ID。
+- 降级期间，老版本 SDK 使用 `DATA` 中的设备 ID 上报，新增记录使用该列的默认值 0。
 
 ### 持久化流程
 
@@ -433,7 +436,7 @@ enum EventSenderType {
 
 ### 发送流程
 
-主 Tracker 为 NewSaaS 且开启 `forceLogin` 时，所有 NewSaaS 发送器（含子 Tracker）等待本次启动首次有效 `identify` 和身份更新提交。更新失败后，由后续发送触发重试。已确认的事件使用落盘的 `deviceId` 补发。若关闭强制登录后仍有标记为 1 的事件，序列化时会用当前有效设备 ID 构造发送副本。
+主 Tracker 为 NewSaaS 且开启 `forceLogin` 时，所有 NewSaaS 发送器（含子 Tracker）等待本次启动首次有效 `identify` 和身份更新提交。更新失败后，由后续发送触发重试。若关闭强制登录后仍有标记为 1 的遗留记录，首次读取前统一在数据库中更新为当前有效设备 ID 并清除标记。已确认的事件直接使用落盘的 `deviceId` 补发。
 
 查询和批量删除任务都使用应用 Context 独立打开同一个 RDB。初始化期间读出的批次在上报成功后也会按原 UUID 删除。
 
@@ -453,7 +456,7 @@ class EventSender {
       return
     }
 
-    // 3. 从数据库获取事件
+    // 3. 从数据库获取事件（NewSaaS 读取前先确认待替换记录）
     let events = await EventDatabase.getEventsByCount(
       REQUEST_MAX_EVENT_COUNT,    // 最大 500 条
       REQUEST_MAX_EVENT_SIZE,     // 最大 2MB
@@ -465,18 +468,15 @@ class EventSender {
       return
     }
 
-    // 4. 发送请求，后台序列化时替换 NewSaaS 访问用户 ID
+    // 4. 发送请求
     try {
-      let networkResponse = await Network.request(
-        events, this.urlPath, context, this.mergeSaaSClick, ForceLogin.getPendingReplacement(context)
-      )
-      let response = networkResponse.response
+      let response = await Network.request(events, this.urlPath, context, this.mergeSaaSClick)
       Plugins.onResponseReceive(response)
 
       if (response.statusCode >= 200 && response.statusCode < 400) {
-        // 5. 原事件用于删除，实际发送副本用于插件回调
+        // 5. 发送成功，删除已发送事件并通知插件
         await EventDatabase.removeEvents([...events])
-        Plugins.onEventsDidSend(networkResponse.sentEvents, response.request)
+        Plugins.onEventsDidSend(events, response.request)
         Plugins.onEventsRemoveFromDisk(events.map(e => e.uuid))
         this.isUploading = false
 

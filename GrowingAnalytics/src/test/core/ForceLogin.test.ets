@@ -69,7 +69,6 @@ export default function forceLoginTests() {
       expect(ForceLogin.identify('  visitor-001  ')).assertTrue()
       expect(ForceLogin.canSend(context)).assertTrue()
       expect(ForceLogin.getDeviceId(context)).assertEqual('  visitor-001  ')
-      expect(ForceLogin.getPendingReplacement(context)).assertEqual('  visitor-001  ')
     })
 
     it('empty_id_should_stay_blocked', 0, () => {
@@ -134,8 +133,6 @@ export default function forceLoginTests() {
       ForceLogin.identify('visitor')
       expect(ForceLogin.getDeviceId(makeContext(ConfigMode.SaaS, false))).assertEqual('generated-id')
       expect(ForceLogin.getDeviceId(makeContext(ConfigMode.CDP, false))).assertEqual('generated-id')
-      expect(ForceLogin.getPendingReplacement(makeContext(ConfigMode.SaaS, false))).assertEqual('')
-      expect(ForceLogin.getPendingReplacement(makeContext(ConfigMode.CDP, false))).assertEqual('')
     })
 
     it('all_new_saas_trackers_should_share_the_first_unlock', 0, () => {
@@ -204,11 +201,6 @@ export default function forceLoginTests() {
       expect(ForceLogin.isPending(makeContext(ConfigMode.CDP, true))).assertFalse()
       expect(ForceLogin.getEventDeviceId(makeContext(ConfigMode.SaaS, true))).assertEqual('generated-id')
       expect(ForceLogin.getEventDeviceId(makeContext(ConfigMode.CDP, true))).assertEqual('generated-id')
-    })
-
-    it('pending_replacement_should_fall_back_to_generated_id_without_identify', 0, () => {
-      let context = makeMainContext(ConfigMode.NewSaaS, false)
-      expect(ForceLogin.getPendingReplacement(context)).assertEqual('generated-id')
     })
   })
 }

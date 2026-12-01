@@ -78,10 +78,9 @@ export default class EventPersistence {
     eventType: string,
     sdkVersion: string,
     accountId: string,
-    dataSourceId: string,
-    forceLoginPending: boolean = false
+    dataSourceId: string
   ): EventPersistence {
-    let e = new EventPersistence(uuid, data, eventType, sdkVersion, accountId, dataSourceId, forceLoginPending)
+    let e = new EventPersistence(uuid, data, eventType, sdkVersion, accountId, dataSourceId)
     return e
   }
 }

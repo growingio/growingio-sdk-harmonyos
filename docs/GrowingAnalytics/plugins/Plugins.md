@@ -373,7 +373,7 @@ static onResponseReceive(response: rcp.Response) {
 
 ### 事件发送回调
 
-当事件发送完成后触发。`events` 是实际发送副本；NewSaaS 强制登录补发历史事件时，其中的 `deviceId` 与请求一致，数据库原事件不受影响。
+当事件发送完成后触发。NewSaaS 强制登录待确认事件在读取发送前已在数据库中完成 `deviceId` 确认，因此 `events` 与请求内容一致。
 
 ```typescript
 static onEventsDidSend(events: EventPersistence[], request: rcp.Request) {
