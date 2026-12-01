@@ -164,6 +164,8 @@ let config = new GrowingConfig().CDP(
 | `hybridAutotrackEnabled` | boolean | true | H5 无埋点开关（仅 SaaS）|
 | `idMappingEnabled` | boolean | false | ID Mapping 开关 |
 | `forceLogin` | boolean | false | 强制登录模式开关（仅 NewSaaS） |
+| `customEventWithPath` | boolean | false | 原生及 Flutter CUSTOM 携带最近一次原生 PAGE 的 `path`，无则为 `/`（仅 NewSaaS，Hybrid 不受影响） |
+| `customEventWithReferralPath` | boolean | false | 原生及 Flutter CUSTOM 携带最近一次原生 PAGE 的 `referralPage`（仅 NewSaaS，Hybrid 不受影响） |
 | `debugEnabled` | boolean | false | 调试模式开关 |
 
 ### 强制登录模式（仅 NewSaaS）
