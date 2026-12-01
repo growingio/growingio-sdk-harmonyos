@@ -28,6 +28,9 @@ EventV3Dto
 ResourceItem
 
 -keep-property-name
+# --------- public configuration properties ---------
+customEventWithPath
+customEventWithReferralPath
 # --------- hybrid JS bridge methods (registerJavaScriptProxy methodList,
 #           must match the names called from web SDK across the native↔JS boundary) ---------
 # NewSaaS/default bridge: GrowingWebViewJavascriptBridge
@@ -165,6 +168,7 @@ CREATE_AT
 SDK_VERSION
 ACCOUNT_ID
 DATASOURCE_ID
+FORCE_LOGIN_PENDING
 # --------- other/reserved ---------
 gioId
 globalSequenceId

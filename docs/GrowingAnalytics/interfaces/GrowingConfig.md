@@ -137,6 +137,7 @@ let config = new GrowingConfig().CDP(
 | Circle 圈选 | ✅ | ❌ | ✅ |
 | Hybrid 无埋点 | ✅ | ✅ (可选) | ✅ |
 | ID Mapping | ✅ | ❌ | ✅ |
+| forceLogin 强制登录 | ✅ | ❌ | ❌ |
 | Protobuf | ✅ | ❌ | ✅ |
 
 ---
@@ -160,9 +161,33 @@ let config = new GrowingConfig().CDP(
 | `dataCollectionEnabled` | boolean | true | 数据采集总开关 |
 | `autotrackEnabled` | boolean | false | 无埋点功能开关 |
 | `autotrackAllPages` | boolean | false | 自动采集所有页面 |
+| `viewImpressionEnabled` | boolean | true | 元素曝光开关（仅 NewSaaS，需 `autotrackEnabled`）|
+| `viewImpressionConfig` | GrowingImpressionConfig | scale 0 / stay 0 | 全局曝光条件（可见面积占比、最小可见时长），`copy()` 时深拷贝 |
+| `viewImpressionCheckInterval` | number | 0.5 | 曝光检测间隔（秒），负值/NaN 忽略，系统下限 0.1 |
 | `hybridAutotrackEnabled` | boolean | true | H5 无埋点开关（仅 SaaS）|
 | `idMappingEnabled` | boolean | false | ID Mapping 开关 |
+| `forceLogin` | boolean | false | 强制登录模式开关（仅 NewSaaS） |
+| `customEventWithPath` | boolean | false | 原生及 Flutter CUSTOM 携带最近一次原生 PAGE 的 `path`，无则为 `/`（仅 NewSaaS，Hybrid 不受影响） |
+| `customEventWithReferralPath` | boolean | false | 原生及 Flutter CUSTOM 携带最近一次原生 PAGE 的 `referralPage`（仅 NewSaaS，Hybrid 不受影响） |
 | `debugEnabled` | boolean | false | 调试模式开关 |
+
+### 强制登录模式（仅 NewSaaS）
+
+`forceLogin=true` 时，SDK 继续采集并持久化事件，NewSaaS 上报等待首次有效 `GrowingAnalytics.identify(deviceId)`。SDK 在后台将访问用户 ID 写入待确认事件，然后补发。后续新事件直接使用这个访问用户 ID。
+
+```typescript
+let config = new GrowingConfig().NewSaaS('accountId', 'dataSourceId', 'urlScheme')
+config.forceLogin = true
+GrowingAnalytics.start(context, config)
+
+// 获取业务访问用户 ID 后调用；每次启动仅首次有效调用生效
+GrowingAnalytics.identify('visitor-id')
+```
+
+- SaaS/CDP 不识别该开关，不暂停上报，也不替换 `deviceId`。
+- 访问用户 ID 独立持久化，但解锁状态不持久化；每次以强制登录模式启动都需重新调用 `identify`。
+- 与 Web SDK 一致：仅空字符串不会解锁；不去除首尾空白，超过 1000 字符截断。
+- 强制登录只由主 Tracker 的配置决定：主 Tracker 开启后所有 NewSaaS 子 Tracker 一并阻塞，并由主入口统一解锁；子 Tracker 上设置的 `forceLogin` 不生效。
 
 ### 数据传输配置
 

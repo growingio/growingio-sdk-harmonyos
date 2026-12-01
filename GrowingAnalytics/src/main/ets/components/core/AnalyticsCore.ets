@@ -30,13 +30,16 @@ import { ConfigMode, GrowingConfig } from '../interfaces/GrowingConfig'
 import AppInfo from './AppInfo'
 import GrowingContext from './Context'
 import DeviceInfo from './DeviceInfo'
+import ForceLogin from './ForceLogin'
 import EventTimer from './EventTimer'
 import Hybrid from './Hybrid'
 import Session from './Session'
 import UserIdentifier from './UserIdentifier'
 import Autotrack from '../autotrack/Autotrack'
+import ViewImpression from '../autotrack/ViewImpression'
 import CustomEvent from '../event/CustomEvent'
 import Event, { EventScene, EventType } from '../event/Event'
+import EventBuilder from '../event/EventBuilder'
 import EventDatabase from '../event/EventDatabase'
 import EventPersistence from '../event/EventPersistence'
 import EventSender from '../event/EventSender'
@@ -100,6 +103,7 @@ export default class AnalyticsCore implements GrowingAnalyticsInterface {
     SharedPreferences.initWithContext(context)
     AppInfo.initAppInfo(context)
     DeviceInfo.initDeviceInfo(gContext)
+    ForceLogin.init()
     UserIdentifier.initUser(gContext)
     EventDatabase.initDatabase(context)
     Network.initNetwork(gContext)
@@ -110,16 +114,21 @@ export default class AnalyticsCore implements GrowingAnalyticsInterface {
       EventSender.sendEvent(gContext)
     }, delay)
 
+    core._isInitializedSuccessfully = true
     emitter.emit(EMIT_EVENT_MAIN_TRACKER_INITIALIZE)
     LogUtil.info(() => 'Thank you very much for using GrowingIO. We will do our best to provide you with the best service. '
       + 'GrowingIO version: ' + SDK_VERSION)
     Plugins.onSDKDidInitialize(config, SDK_VERSION)
-    core._isInitializedSuccessfully = true
   }
 
   static startSubTracker(trackerId: string, config: GrowingConfig): boolean {
     if (GrowingContext.hasSimilarContext(trackerId, config)) {
       return false
+    }
+
+    if (config.mode == ConfigMode.NewSaaS && config.forceLogin != ForceLogin.isEnabled()) {
+      LogUtil.warn(() => 'forceLogin of sub tracker ' + trackerId
+        + ' is ignored, NewSaaS sub trackers follow forceLogin of the main tracker')
     }
 
     GrowingContext.setContext(trackerId, config)
@@ -211,10 +220,12 @@ export default class AnalyticsCore implements GrowingAnalyticsInterface {
       onApplicationForeground() {
         Session.onForeground()
         EventTimer.handleAllTimersResume()
+        ViewImpression.onForeground()
       },
       onApplicationBackground() {
         Session.onBackground()
         EventTimer.handleAllTimersPause()
+        ViewImpression.onBackground()
       }
     }
 
@@ -286,8 +297,28 @@ export default class AnalyticsCore implements GrowingAnalyticsInterface {
     LogUtil.info(() => 'Set loginUserAttributes: ' + JSON.stringify(attributes))
   }
 
+  static identify(deviceId: string): void {
+    if (!AnalyticsCore.core.isInitializedSuccessfully()) {
+      LogUtil.info(() => 'Failed to identify, GrowingAnalytics is not initialized')
+      return
+    }
+    if (!ForceLogin.identify(deviceId)) {
+      return
+    }
+    EventDatabase.identifyPendingEvents(AnalyticsCore.core.getDeviceId()).then((confirmed: boolean) => {
+      if (!confirmed) {
+        return
+      }
+      for (let tracker of AnalyticsCore.trackers) {
+        if (tracker.context.config.mode == ConfigMode.NewSaaS) {
+          EventSender.sendEvent(tracker.context)
+        }
+      }
+    })
+  }
+
   getDeviceId(): string {
-    return DeviceInfo.deviceId
+    return ForceLogin.getDeviceId(this.context)
   }
 
   track(
@@ -374,10 +405,15 @@ export default class AnalyticsCore implements GrowingAnalyticsInterface {
       return
     }
 
-    let pst = EventPersistence.fromEvent(event, context)
+    let pst = EventPersistence.fromEvent(event, context, EventBuilder.isForceLoginPending(event, context))
     await EventDatabase.writeEvent(pst)
     Plugins.onEventWroteToDisk(pst, eventScene)
     if (pst.eventType == EventType.Visit) {
+      // 强制登录未解锁时由发送闸门拦截
+      EventSender.sendEvent(context)
+    } else if (DeviceInfo.isWearable && pst.eventType == EventType.AppClosed) {
+      // 手表退到后台后会被系统快速冻结，定时上报大概率等不到，
+      // 事件会积压到下次冷启动。因此在生成 APP_CLOSED 后立即冲刷一次。
       EventSender.sendEvent(context)
     }
   }
