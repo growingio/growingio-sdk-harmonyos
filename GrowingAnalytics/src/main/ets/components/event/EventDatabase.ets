@@ -20,8 +20,16 @@ import emitter from '@ohos.events.emitter'
 import taskpool from '@ohos.taskpool'
 
 import EventPersistence from './EventPersistence'
+import {
+  hasForceLoginPendingColumn,
+  hasPendingForceLoginEvents,
+  PendingEventIdentity,
+  prepareEventBucket
+} from './ForceLoginEventStore'
 import GrowingContext from '../core/Context'
-import { DATABASE_NAME, EMIT_EVENT_DATABASE_FLUSH } from '../utils/Constants'
+import ForceLogin from '../core/ForceLogin'
+import { ConfigMode } from '../interfaces/GrowingConfig'
+import { DATABASE_NAME, EMIT_EVENT_DATABASE_FLUSH, EVENTS_COLUMN_FORCE_LOGIN_PENDING } from '../utils/Constants'
 import { LogUtil } from '../utils/LogUtil'
 import Util from '../utils/Util'
 
@@ -30,8 +38,19 @@ export default class EventDatabase {
   static context: Context
   static eventsCache: relationalStore.ValuesBucket[] = []
   static tableName: string = 'EVENTS'
+  // 强制登录待替换列是否可写（仅用于写入）；补列失败时不写该列，避免整条插入失败
+  static forceLoginPendingColumnReady: boolean = false
+  private static initialization: Promise<void> | undefined
+  private static readonly pendingIdentity = new PendingEventIdentity(
+    (deviceId: string): Promise<void> => EventDatabase.updatePendingDeviceIds(deviceId)
+  )
 
-  static async initDatabase(context: Context) {
+  static initDatabase(context: Context): Promise<void> {
+    EventDatabase.initialization = EventDatabase.openDatabase(context)
+    return EventDatabase.initialization
+  }
+
+  private static async openDatabase(context: Context): Promise<void> {
     const config: relationalStore.StoreConfig = {
       name: DATABASE_NAME + '.db',
       securityLevel: relationalStore.SecurityLevel.S1,
@@ -47,7 +66,8 @@ export default class EventDatabase {
       + 'CREATE_AT INTEGER NOT NULL, '
       + 'ACCOUNT_ID TEXT NOT NULL, '
       + 'DATASOURCE_ID TEXT NOT NULL, '
-      + 'SDK_VERSION TEXT NOT NULL)'
+      + 'SDK_VERSION TEXT NOT NULL, '
+      + EVENTS_COLUMN_FORCE_LOGIN_PENDING + ' INTEGER NOT NULL DEFAULT 0)'
 
     let appContext = context.getApplicationContext()
     EventDatabase.context = appContext
@@ -55,12 +75,56 @@ export default class EventDatabase {
     try {
       let store = await relationalStore.getRdbStore(appContext, config)
       await store.executeSql(SQL_CREATE_TABLE)
+      EventDatabase.forceLoginPendingColumnReady = await EventDatabase.ensureForceLoginPendingColumn(store)
       await EventDatabase.cleanExpiredEventIfNeeded(store)
       EventDatabase.store = store
       await EventDatabase.flushCacheIfNeeded()
     } catch (e) {
       LogUtil.error(() => "Failed to create database. code = " + e.code + ", message = " + e.message)
     }
+  }
+
+  /**
+   * 老版本创建的表没有强制登录待替换列，补充该列。
+   * 列默认值为 0：老版本 SDK（降级后）写入的行不带该列，按普通事件处理；
+   * 老版本 SDK 读取时忽略该列，待替换事件按自动生成的设备 ID 原样上报。
+   */
+  static async ensureForceLoginPendingColumn(store: relationalStore.RdbStore): Promise<boolean> {
+    try {
+      if (!await hasForceLoginPendingColumn(store, EventDatabase.tableName)) {
+        await store.executeSql('ALTER TABLE ' + EventDatabase.tableName
+          + ' ADD COLUMN ' + EVENTS_COLUMN_FORCE_LOGIN_PENDING + ' INTEGER NOT NULL DEFAULT 0')
+      }
+      return true
+    } catch (e) {
+      let message = String(e.message)
+      if (message.indexOf('duplicate column') >= 0) {
+        // 列已存在（检测结果不准确时的兜底）
+        return true
+      }
+      LogUtil.error(() => "Failed to add force login pending column. code = " + e.code + ", message = " + message)
+      return false
+    }
+  }
+
+  static identifyPendingEvents(deviceId: string): Promise<boolean> {
+    return EventDatabase.pendingIdentity.confirm(deviceId)
+  }
+
+  private static async updatePendingDeviceIds(deviceId: string): Promise<void> {
+    await EventDatabase.initialization
+    await taskpool.execute(
+      updatePendingDeviceIdsTask, EventDatabase.tableName, EventDatabase.context, DATABASE_NAME, deviceId
+    )
+  }
+
+  private static async insertBatch(events: relationalStore.ValuesBucket[], deviceId: string): Promise<void> {
+    const isPending = deviceId.length === 0 && events.some(bucket => bucket[EVENTS_COLUMN_FORCE_LOGIN_PENDING] === 1)
+    const insert = taskpool.execute(
+      batchInsertTask, EventDatabase.tableName, events, EventDatabase.context, DATABASE_NAME,
+      EventDatabase.forceLoginPendingColumnReady, deviceId
+    )
+    await EventDatabase.pendingIdentity.awaitInsert(insert, isPending)
   }
 
   static async flushCacheIfNeeded() {
@@ -73,13 +137,16 @@ export default class EventDatabase {
     }
 
     try {
-      let events = [...EventDatabase.eventsCache]
+      let events = EventDatabase.eventsCache
       EventDatabase.eventsCache = []
-      await taskpool.execute(batchInsertTask, EventDatabase.tableName, events, EventDatabase.context, DATABASE_NAME)
+      const deviceId = EventDatabase.pendingIdentity.deviceId
+      const pendingColumnReady = EventDatabase.forceLoginPendingColumnReady
+      await EventDatabase.insertBatch(events, deviceId)
       LogUtil.info(() => 'Write events that were created before database initialization to disk = '
         + JSON.stringify(
         JSON.parse('[' + events.map((e: relationalStore.ValuesBucket) => {
-          return e['DATA'] as string
+          const prepared = prepareEventBucket(e, pendingColumnReady, deviceId)
+          return prepared['DATA'] as string
         }).join(',') + ']'), null, 4))
       emitter.emit(EMIT_EVENT_DATABASE_FLUSH)
     } catch (e) {
@@ -97,6 +164,9 @@ export default class EventDatabase {
       'ACCOUNT_ID': event.accountId,
       'DATASOURCE_ID': event.dataSourceId
     }
+    if (event.forceLoginPending) {
+      valueBucket[EVENTS_COLUMN_FORCE_LOGIN_PENDING] = 1
+    }
 
     if (!EventDatabase.store) {
       EventDatabase.eventsCache.push(valueBucket)
@@ -105,8 +175,11 @@ export default class EventDatabase {
 
     try {
       await EventDatabase.flushCacheIfNeeded()
-      await EventDatabase.store.insert(EventDatabase.tableName, valueBucket)
-      LogUtil.info(() => 'Write event to disk = ' + JSON.stringify(JSON.parse(event.data), null, 4))
+      const deviceId = EventDatabase.pendingIdentity.deviceId
+      const bucket = prepareEventBucket(valueBucket, EventDatabase.forceLoginPendingColumnReady, deviceId)
+      const insert = EventDatabase.store.insert(EventDatabase.tableName, bucket)
+      await EventDatabase.pendingIdentity.awaitInsert(insert, event.forceLoginPending && deviceId.length === 0)
+      LogUtil.info(() => 'Write event to disk = ' + JSON.stringify(JSON.parse(bucket['DATA'] as string), null, 4))
     } catch (e) {
       LogUtil.error(() => "Failed to write event to disk. code = " + e.code + ", message = " + e.message)
     }
@@ -119,6 +192,15 @@ export default class EventDatabase {
     eventTypes?: string[]
   ): Promise<EventPersistence[]> {
     try {
+      if (context.config.mode === ConfigMode.NewSaaS) {
+        if (!ForceLogin.canSend(context)) {
+          return []
+        }
+        // 统一在读取批次前将待确认记录（含关闭 forceLogin 后残留的记录）落盘确认为当前有效 ID
+        if (!await EventDatabase.pendingIdentity.confirm(ForceLogin.getDeviceId(context))) {
+          return []
+        }
+      }
       const events = await taskpool.execute(
         queryEventsTask,
         EventDatabase.tableName,
@@ -142,7 +224,7 @@ export default class EventDatabase {
   }
 
   static async removeEvents(events: EventPersistence[]) {
-    if (!EventDatabase.store || events.length === 0) {
+    if (!EventDatabase.context || events.length === 0) {
       return
     }
 
@@ -198,6 +280,38 @@ export default class EventDatabase {
       LogUtil.error(() => "Failed to clean expired event from disk. code = " + e.code + ", message = " + e.message)
     }
   }
+
+  /** 仅供单元测试使用：重置静态状态，保证用例间相互隔离 */
+  static _reset() {
+    EventDatabase.eventsCache = []
+    EventDatabase.forceLoginPendingColumnReady = false
+    EventDatabase.initialization = undefined
+    EventDatabase.pendingIdentity._reset()
+  }
+}
+
+@Concurrent
+async function updatePendingDeviceIdsTask(
+  tableName: string,
+  context: Context,
+  dbName: string,
+  deviceId: string
+): Promise<void> {
+  const config: relationalStore.StoreConfig = {
+    name: dbName + '.db',
+    securityLevel: relationalStore.SecurityLevel.S1,
+    encrypt: true
+  }
+  const store = await relationalStore.getRdbStore(context, config)
+  if (await hasPendingForceLoginEvents(store, tableName)) {
+    const column = EVENTS_COLUMN_FORCE_LOGIN_PENDING
+    await store.executeSql(
+      'UPDATE ' + tableName
+        + " SET DATA = CASE WHEN json_valid(DATA) THEN json_set(DATA, '$.deviceId', json(?)) ELSE DATA END, "
+        + column + ' = 0 WHERE ' + column + ' = 1',
+      [JSON.stringify(deviceId)]
+    )
+  }
 }
 
 @Concurrent
@@ -205,7 +319,9 @@ async function batchInsertTask(
   tableName: string, 
   events: relationalStore.ValuesBucket[],
   context: Context,
-  dbName: string
+  dbName: string,
+  pendingColumnReady: boolean,
+  deviceId: string
 ): Promise<void> {
   if (events.length === 0) {
     return
@@ -219,7 +335,9 @@ async function batchInsertTask(
 
   try {
     let store = await relationalStore.getRdbStore(context, config)
-    await store.batchInsert(tableName, events)
+    const prepared = events.map((bucket: relationalStore.ValuesBucket) =>
+      prepareEventBucket(bucket, pendingColumnReady, deviceId))
+    await store.batchInsert(tableName, prepared)
   } catch (e) {
     LogUtil.error(() => "Failed to batch insert events. code = " + e.code + ", message = " + e.message)
     throw new Error(`Database insert failed: ${e.message}`)
