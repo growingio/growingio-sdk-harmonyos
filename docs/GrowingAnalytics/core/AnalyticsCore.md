@@ -165,6 +165,7 @@ export const SDK_VERSION: string = HAR_VERSION
 │ • SharedPreferences │
 │ • AppInfo           │
 │ • DeviceInfo        │
+│ • ForceLogin        │
 │ • UserIdentifier    │
 │ • EventDatabase     │
 │ • Network           │
@@ -180,22 +181,22 @@ export const SDK_VERSION: string = HAR_VERSION
          │
          ▼
 ┌─────────────────────┐
-│ 7. 通知初始化完成   │
+│ 7. 标记初始化成功   │
+│ _isInitialized      │
+│ Successfully = true │
+└────────┬────────────┘
+         │
+         ▼
+┌─────────────────────┐
+│ 8. 通知初始化完成   │
 │ EMIT_EVENT_MAIN_    │
 │ TRACKER_INITIALIZE  │
 └────────┬────────────┘
          │
          ▼
 ┌─────────────────────┐
-│ 8. 通知插件已完成   │
+│ 9. 通知插件已完成   │
 │ onSDKDidInitialize  │
-└────────┬────────────┘
-         │
-         ▼
-┌─────────────────────┐
-│ 9. 标记初始化成功   │
-│ _isInitialized      │
-│ Successfully = true │
 └─────────────────────┘
 ```
 
@@ -235,6 +236,7 @@ static startCore(context: Context, config: GrowingConfig) {
   SharedPreferences.initWithContext(context)
   AppInfo.initAppInfo(context)
   DeviceInfo.initDeviceInfo(gContext)
+  ForceLogin.init()  // 恢复 NewSaaS 访问用户 ID，并重置本次启动解锁状态
   UserIdentifier.initUser(gContext)
   EventDatabase.initDatabase(context)
   Network.initNetwork(gContext)
@@ -246,15 +248,17 @@ static startCore(context: Context, config: GrowingConfig) {
     EventSender.sendEvent(gContext)
   }, delay)
 
-  // 8. 通知初始化完成
+  // 8. 标记初始化成功
+  core._isInitializedSuccessfully = true
+
+  // 9. 通知初始化完成
   emitter.emit(EMIT_EVENT_MAIN_TRACKER_INITIALIZE)
   LogUtil.info(() => 'Thank you very much for using GrowingIO...')
   Plugins.onSDKDidInitialize(config, SDK_VERSION)
-
-  // 9. 标记初始化成功
-  core._isInitializedSuccessfully = true
 }
 ```
+
+初始化完成通知发出前，核心实例已标记为就绪。SDK 从 `onSDKDidInitialize` 开始接受插件调用 `GrowingAnalytics.identify`，登记访问用户 ID 并异步确认待上报事件。此时数据库可能仍在初始化，批量更新会等待其完成。
 
 ### 插件注册策略
 
@@ -287,6 +291,8 @@ Application          GrowingAnalytics    AnalyticsCore       Plugins         Mod
      │                     │                   │                │               │
      │                     │                   │ setInterval    │               │
      │                     │                   │ (sendEvent)    │               │
+     │                     │                   │                │               │
+     │                     │                   │ mark initialized               │
      │                     │                   │                │               │
      │                     │                   │ emit(MAIN_    │               │
      │                     │                   │ TRACKER_INIT)  │               │
@@ -385,6 +391,35 @@ SDK 支持两种初始化时机：
 
 ---
 
+## NewSaaS 强制登录
+
+主 Tracker 初始化时调用 `ForceLogin.init()` 恢复访问用户 ID，并将本次启动的解锁状态重置为 `false`。子 Tracker 初始化不重置该状态，因此主入口 identify 后新增的 NewSaaS 子 Tracker 也沿用首次设置的 ID。
+
+```typescript
+static identify(deviceId: string): void {
+  if (!AnalyticsCore.core.isInitializedSuccessfully()) {
+    return
+  }
+  if (!ForceLogin.identify(deviceId)) {
+    return
+  }
+  EventDatabase.identifyPendingEvents(AnalyticsCore.core.getDeviceId()).then((confirmed: boolean) => {
+    if (!confirmed) {
+      return
+    }
+    for (let tracker of AnalyticsCore.trackers) {
+      if (tracker.context.config.mode == ConfigMode.NewSaaS) {
+        EventSender.sendEvent(tracker.context)
+      }
+    }
+  })
+}
+```
+
+仅主 Tracker 为 NewSaaS 且开启 `forceLogin` 时接受首次有效输入。所有 NewSaaS 子 Tracker 跟随主 Tracker 的强制登录配置，配置值不一致时 `startSubTracker` 会输出警告日志。待确认事件在后台提交身份更新后，SDK 触发各 NewSaaS Tracker 补发。若更新失败，下一次尝试发送时使用本次访问用户 ID 重试更新。
+
+---
+
 ## 事件写入与存储
 
 ### 事件写入流程
@@ -400,8 +435,8 @@ static async writeEventToDisk<T extends Event>(
     return
   }
 
-  // 1. 转换为持久化事件
-  let pst = EventPersistence.fromEvent(event, context)
+  // 1. 转换为持久化事件，读取构建事件时快照的强制登录待确认状态
+  let pst = EventPersistence.fromEvent(event, context, EventBuilder.isForceLoginPending(event, context))
   
   // 2. 写入数据库
   await EventDatabase.writeEvent(pst)
@@ -412,9 +447,23 @@ static async writeEventToDisk<T extends Event>(
   // 4. VISIT 事件立即触发发送
   if (pst.eventType == EventType.Visit) {
     EventSender.sendEvent(context)
+  } else if (DeviceInfo.isWearable && pst.eventType == EventType.AppClosed) {
+    // 手表：APP_CLOSED（进入后台）立即触发发送
+    EventSender.sendEvent(context)
   }
 }
 ```
+
+### 立即上报的时机
+
+除 `setInterval` 定时上报外，以下两种事件写入磁盘后会立即触发一次上报：
+
+| 事件 | 适用设备 | 原因 |
+|---|---|---|
+| `VISIT` | 全部 | 保证会话起点及时到达服务端 |
+| `APP_CLOSED` | 仅手表（`DeviceInfo.isWearable`） | 手表退到后台后会被系统快速冻结，定时器大概率等不到，事件会积压到下次冷启动 |
+
+手表侧该行为不受 `dataUploadInterval` 配置影响 —— 调大间隔省电的同时，进入后台仍会冲刷一次，两者互补。手机/平板/PC 不做此处理，维持原有的定时上报节奏。
 
 ### 写入流程图
 
