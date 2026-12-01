@@ -19,6 +19,7 @@ import Event from './Event'
 import AnalyticsCore, { SDK_VERSION } from '../core/AnalyticsCore'
 import AppInfo from '../core/AppInfo'
 import DeviceInfo from '../core/DeviceInfo'
+import ForceLogin from '../core/ForceLogin'
 import GrowingContext from '../core/Context'
 import GrowingGeneralProps from '../core/GeneralProps'
 import Session, { SessionState } from '../core/Session'
@@ -29,6 +30,7 @@ import Util from '../utils/Util'
 
 export default class EventBuilder {
   private static _eventSequenceIds: Record<string, number>
+  private static _pendingEvents: WeakMap<Event, boolean> = new WeakMap()
 
   static build<T extends Event>(event: T, context: GrowingContext): T {
     event.sessionId = Session.getSessionId(context)!
@@ -37,7 +39,6 @@ export default class EventBuilder {
     event.sdkVersion = SDK_VERSION
 
     // device info
-    event.deviceId = DeviceInfo.deviceId
     event.platform = DeviceInfo.platform
     event.platformVersion = DeviceInfo.platformVersion
     event.screenHeight = DeviceInfo.screenHeight
@@ -76,8 +77,22 @@ export default class EventBuilder {
     }
     event.attributes = Util.serializableAttributes(attributes)
 
+    // 在动态通用属性等用户回调执行之后读取强制登录状态与 deviceId，
+    // 保证回调内同步调用 identify 时，当前事件的 deviceId 与待确认标志保持一致
+    let forceLoginPending = ForceLogin.isPending(context)
+    event.deviceId = forceLoginPending ? DeviceInfo.deviceId : ForceLogin.getDeviceId(context)
+    EventBuilder._pendingEvents.set(event, forceLoginPending)
+
     event.eventSequenceId = EventBuilder.updateEventSequenceId(context)
     return event
+  }
+
+  static isForceLoginPending(event: Event, context: GrowingContext): boolean {
+    let pending = EventBuilder._pendingEvents.get(event)
+    if (pending !== undefined) {
+      return pending
+    }
+    return ForceLogin.isPending(context)
   }
 
   private static updateEventSequenceId(context: GrowingContext): number {
@@ -102,5 +117,6 @@ export default class EventBuilder {
   /** 仅供单元测试使用：重置所有静态状态，保证用例间相互隔离 */
   static _reset() {
     EventBuilder._eventSequenceIds = {}
+    EventBuilder._pendingEvents = new WeakMap()
   }
 }

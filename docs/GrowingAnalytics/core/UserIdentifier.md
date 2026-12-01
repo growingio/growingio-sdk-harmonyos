@@ -449,6 +449,44 @@ GrowingAnalytics.tracker('trackerB').setLoginUserId('user456')
 
 ---
 
+## NewSaaS 强制登录与访问用户 ID
+
+`ForceLogin` 管理 NewSaaS 的访问用户 ID 和每次启动的上报解锁状态，与登录用户 ID 分开处理。
+
+```typescript
+let config = new GrowingConfig().NewSaaS('accountId', 'dataSourceId', 'urlScheme')
+config.forceLogin = true
+GrowingAnalytics.start(context, config)
+GrowingAnalytics.identify('visitor-id')
+```
+
+### 行为规则
+
+- 未调用有效 `identify` 前，事件继续生成和入库，但 NewSaaS 发送器不读取批次、不发起请求。
+- 强制登录只由主 Tracker 配置决定，NewSaaS 子 Tracker 跟随主 Tracker 阻塞与解锁（与 Web SDK 一致）。
+- 首次有效 `identify` 统一设置所有 NewSaaS Tracker 的访问用户 ID，并在待确认事件的身份写入数据库后触发补发。
+- 校验与 Web SDK 一致：非空字符串即有效，不 trim，超过 1000 字符截断。每次启动只接受首次有效调用。
+- 截断按 UTF-16 单元计数；第 1000 个单元是代理对高位时在其前截断（截为 999 个单元），不拆开 emoji 等代理对字符，与 iOS 一致。
+- 动态访问用户 ID 使用 `growing_identify_device_id` 独立持久化，不覆盖自动生成的 `growing_device_id`。
+- 解锁状态只在当前进程有效；下次强制登录启动仍需调用 `identify`。
+- 解锁前构建的 NewSaaS 事件使用自动生成的设备 ID，并以 `FORCE_LOGIN_PENDING = 1` 标记待确认状态。解锁后构建的事件直接使用当前访问用户 ID。
+- SDK 在 TaskPool 中用单条 SQL 为待确认的事件写入访问用户 ID，并把相应标记置为 0。尚未提交插入的待确认事件直接以已确认的身份入库。
+- 发送器根据已入库的 `deviceId` 补发已确认事件。同一条记录在重试和后续启动时继续使用这个 ID。
+- SDK 降级后，老版本按 `DATA` 中的 `deviceId` 上报，新增记录使用标记列的默认值 0。
+- 解锁前公开接口 `getDeviceId()` 返回已保存的访问用户 ID 或自动生成的设备 ID。
+- SaaS/CDP 不使用该访问用户 ID，也不受强制登录开关影响。
+
+### 与登录用户 ID 的区别
+
+| 标识 | 设置接口 | 事件字段 | 用途 |
+|------|----------|----------|------|
+| 访问用户 ID | `GrowingAnalytics.identify` | `deviceId` | NewSaaS 强制登录与访问用户识别 |
+| 登录用户 ID | `GrowingAnalytics.setLoginUserId` | `userId` | 业务登录用户识别与 ID Mapping |
+
+`setLoginUserId` 不会解除强制登录阻塞，`identify` 也不会修改登录用户 ID 或触发 Session 刷新。
+
+---
+
 ## 总结
 
 UserIdentifier 模块提供了完整的用户标识管理功能：
