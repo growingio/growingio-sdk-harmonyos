@@ -17,6 +17,7 @@
 
 import { describe, it, expect, beforeEach } from '@ohos/hypium'
 import EventBuilder from '../../main/ets/components/event/EventBuilder'
+import EventPersistence from '../../main/ets/components/event/EventPersistence'
 import VisitEvent from '../../main/ets/components/event/VisitEvent'
 import Session, { SessionState } from '../../main/ets/components/core/Session'
 import UserIdentifier from '../../main/ets/components/core/UserIdentifier'
@@ -592,6 +593,52 @@ export default function eventBuilderTests() {
       let e = new VisitEvent()
       EventBuilder.build(e, cdpCtx)
       expect(e.deviceId).assertEqual('')
+    })
+
+    it('动态通用属性回调内首次 identify 时，当前事件应直接使用访问用户 ID 且不标待确认', 0, () => {
+      let ctx = makeCtx()
+      seedContext(ctx)
+      GrowingContext.defaultContext = ctx
+      let originalDeviceId = DeviceInfo.deviceId
+      DeviceInfo.deviceId = 'generated-id'
+      try {
+        GeneralProps.setDynamicGeneralProps(() => {
+          ForceLogin.identify('visitor-from-dynamic-props')
+          let props: AttributesType = { 'from': 'dynamic' }
+          return props
+        })
+
+        let e = new VisitEvent()
+        EventBuilder.build(e, ctx)
+        let pst = EventPersistence.fromEvent(e, ctx, EventBuilder.isForceLoginPending(e, ctx))
+        let json = new JsonParser(pst.data)
+
+        expect(e.deviceId).assertEqual('visitor-from-dynamic-props')
+        expect(EventBuilder.isForceLoginPending(e, ctx)).assertFalse()
+        expect(pst.forceLoginPending).assertFalse()
+        expect(json.getString('deviceId')).assertEqual('visitor-from-dynamic-props')
+        expect(json.hasKey('forceLoginPending')).assertFalse()
+      } finally {
+        DeviceInfo.deviceId = originalDeviceId
+      }
+    })
+
+    it('构建后与持久化前状态变化时，isForceLoginPending 仍保留构建时快照', 0, () => {
+      let ctx = makeCtx()
+      seedContext(ctx)
+      GrowingContext.defaultContext = ctx
+      let originalDeviceId = DeviceInfo.deviceId
+      DeviceInfo.deviceId = 'generated-id'
+      try {
+        let e = new VisitEvent()
+        EventBuilder.build(e, ctx)
+        ForceLogin.identify('visitor-after-build')
+
+        expect(e.deviceId).assertEqual('generated-id')
+        expect(EventBuilder.isForceLoginPending(e, ctx)).assertTrue()
+      } finally {
+        DeviceInfo.deviceId = originalDeviceId
+      }
     })
   })
 }

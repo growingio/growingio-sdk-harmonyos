@@ -38,6 +38,7 @@ import UserIdentifier from './UserIdentifier'
 import Autotrack from '../autotrack/Autotrack'
 import CustomEvent from '../event/CustomEvent'
 import Event, { EventScene, EventType } from '../event/Event'
+import EventBuilder from '../event/EventBuilder'
 import EventDatabase from '../event/EventDatabase'
 import EventPersistence from '../event/EventPersistence'
 import EventSender from '../event/EventSender'
@@ -401,8 +402,7 @@ export default class AnalyticsCore implements GrowingAnalyticsInterface {
       return
     }
 
-    // 事件构建与入库在同一同步流程中，此处的强制登录状态与构建 deviceId 时一致
-    let pst = EventPersistence.fromEvent(event, context, ForceLogin.isPending(context))
+    let pst = EventPersistence.fromEvent(event, context, EventBuilder.isForceLoginPending(event, context))
     await EventDatabase.writeEvent(pst)
     Plugins.onEventWroteToDisk(pst, eventScene)
     if (pst.eventType == EventType.Visit) {
