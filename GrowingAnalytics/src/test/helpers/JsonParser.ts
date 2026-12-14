@@ -28,4 +28,14 @@ export class JsonParser {
   hasKey(key: string): boolean {
     return Object.prototype.hasOwnProperty.call(this.data, key)
   }
+
+  /** 读取嵌套对象中的字符串字段 */
+  getNestedString(parentKey: string, childKey: string): string | undefined {
+    const parent = this.data[parentKey]
+    if (!parent || typeof parent !== 'object' || Array.isArray(parent)) {
+      return undefined
+    }
+    const val = (parent as Record<string, unknown>)[childKey]
+    return typeof val === 'string' ? val : undefined
+  }
 }

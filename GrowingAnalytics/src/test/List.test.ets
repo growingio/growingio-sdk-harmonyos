@@ -22,6 +22,7 @@ import circleElementTests from './circle/CircleElement.test'
 import viewImpressionTests from './autotrack/ViewImpression.test'
 import forceLoginTests from './core/ForceLogin.test'
 import analyticsCoreTests from './core/AnalyticsCore.test'
+import uniAppTests from './core/UniApp.test'
 
 export default function testsuite() {
   // Phase 1 · 纯函数层
@@ -59,4 +60,5 @@ export default function testsuite() {
 
   viewImpressionTests()
   analyticsCoreTests()
+  uniAppTests()
 }
