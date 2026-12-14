@@ -220,7 +220,7 @@ export class UniApp {
         if (!allowIdentityWrite) {
           return
         }
-        if (typeof payloadRaw !== 'string') {
+        if (typeof payloadRaw !== 'string' || payloadRaw.length === 0) {
           return
         }
         UserIdentifier.setLoginUserId(payloadRaw, '', context)
@@ -232,8 +232,8 @@ export class UniApp {
         if (!identityPayload) {
           return
         }
-        let userId = UniApp._getString(identityPayload, 'userId')
-        if (userId === undefined) {
+        let userId = UniApp._getNonEmptyString(identityPayload, 'userId')
+        if (!userId) {
           return
         }
         let userKey = UniApp._getString(identityPayload, 'userKey') ?? ''
@@ -328,7 +328,7 @@ export class UniApp {
         UniApp._getNonEmptyString(eventRecord, 'query'),
         xpath,
         UniApp._getNonEmptyString(eventRecord, 'textValue'),
-        UniApp._getNonNegativeInt(eventRecord, 'index'),
+        UniApp._getPositiveInt(eventRecord, 'index'),
         UniApp._getNonEmptyString(eventRecord, 'hyperlink'),
         timestamp,
         appId,
@@ -410,9 +410,9 @@ export class UniApp {
     return 0
   }
 
-  private static _getNonNegativeInt(record: Record<string, Object>, key: string): number | undefined {
+  private static _getPositiveInt(record: Record<string, Object>, key: string): number | undefined {
     let val = record[key]
-    if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
       return Math.floor(val)
     }
     return undefined

@@ -631,6 +631,10 @@ export default function uniAppTests() {
         'attributes': emptyAttrsObj
       }
       let onlyKeyObj: Record<string, Object> = { 'userKey': 'only-key' }
+      let emptyUserIdObj: Record<string, Object> = { 'userId': '', 'userKey': 'phone' }
+
+      // 先设置一个有效用户，确认空 userId 不会误清除
+      GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, wrapEnvelopeString('setNativeUserId', 'u-keep'))
 
       let malformedInputs: Array<Object | string | undefined> = [
         undefined,
@@ -648,8 +652,10 @@ export default function uniAppTests() {
         wrapEnvelopeString('dispatchEvent', JSON.stringify(clickNoXpathObj)),
         wrapEnvelopeString('dispatchEvent', JSON.stringify(changeNoPathObj)),
         wrapEnvelopeString('dispatchEvent', JSON.stringify(userAttrsEmptyObj)),
+        wrapEnvelopeString('setNativeUserId', ''),
         wrapEnvelopeString('setNativeUserIdAndUserKey', '{bad identity json'),
-        wrapEnvelopeString('setNativeUserIdAndUserKey', JSON.stringify(onlyKeyObj))
+        wrapEnvelopeString('setNativeUserIdAndUserKey', JSON.stringify(onlyKeyObj)),
+        wrapEnvelopeString('setNativeUserIdAndUserKey', JSON.stringify(emptyUserIdObj))
       ]
 
       let threw = false
@@ -664,7 +670,7 @@ export default function uniAppTests() {
 
       expect(threw).assertFalse()
       expect(capture.records.length).assertEqual(0)
-      expect(UserIdentifier.getUser(GrowingContext.getDefaultContext()!)!.userId).assertEqual('')
+      expect(UserIdentifier.getUser(GrowingContext.getDefaultContext()!)!.userId).assertEqual('u-keep')
     })
 
     it('保留既有 trackUniAppPage 向后兼容', 0, async () => {
