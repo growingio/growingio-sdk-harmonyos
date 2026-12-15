@@ -87,6 +87,7 @@ class UniMPBridgeCustomEvent extends Event {
     event.eventName = eventName
     event.path = path
     event.query = query
+    // referralPage 仅在 NewSaaS 模式下写入自定义事件
     if (context.config.mode === ConfigMode.NewSaaS && referralPage !== undefined && referralPage.length > 0) {
       event.referralPage = referralPage
     }
@@ -153,11 +154,19 @@ class UniMPBridgeLoginUserAttributesEvent extends Event {
   }
 }
 
+/**
+ * UniMP 小程序桥接插件，负责白名单鉴权、桥接消息校验与事件/身份转发。
+ */
 export class UniApp {
   private static _permissions: Map<string, boolean> = new Map()
 
+  /**
+   * 配置允许通过 UniMP 桥接上报数据的小程序白名单与身份写入权限。
+   * 传入 null 时清空白名单，拒绝所有未配置的小程序。
+   */
   static configure(permissions: Map<string, boolean> | Record<string, boolean> | null): void {
     try {
+      // 构造全新 Map 快照替换白名单，隔离外部对象后续变更
       let next: Map<string, boolean> = new Map()
       if (permissions === null || permissions === undefined) {
         UniApp._permissions = next
@@ -185,8 +194,14 @@ export class UniApp {
     }
   }
 
+  /**
+   * 接收宿主从 UniMP 回调转发的小程序桥接事件。
+   * 仅处理事件名为 `__gio_unimp_bridge__` 且命中白名单的消息，
+   * 在 SDK 已初始化且处于 NewSaaS / CDP 模式时按 messageType 分发事件或身份操作。
+   */
   static onUniMPEvent(appId: string, event: string, data: Object | string | undefined): void {
     try {
+      // 1. 仅处理约定的桥接事件名，并校验 appId 命中白名单
       if (event !== UNIMP_BRIDGE_EVENT) {
         return
       }
@@ -200,6 +215,7 @@ export class UniApp {
       }
       let allowIdentityWrite: boolean = UniApp._permissions.get(appId) === true
 
+      // 2. 校验 SDK 已完成初始化且处于支持的采集模式（NewSaaS / CDP）
       if (!AnalyticsCore.core.isInitializedSuccessfully()) {
         LogUtil.info(() => 'Failed to dispatch UniMP event, must call GrowingAnalytics.start(context, configuration) first')
         return
@@ -214,6 +230,7 @@ export class UniApp {
         return
       }
 
+      // 3. 解析消息信封并提取 messageType 与内层载荷
       let envelope = UniApp._parseRecord(data)
       if (!envelope) {
         LogUtil.debug(() => 'Ignored UniMP event: invalid envelope payload for appId: ' + appId)
@@ -226,6 +243,7 @@ export class UniApp {
       }
       let payloadRaw: Object | string | undefined = envelope['data']
 
+      // 4. 分发处理：dispatchEvent 受 dataCollectionEnabled 门控；身份操作受 allowIdentityWrite 门控
       if (messageType === MESSAGE_TYPE_DISPATCH_EVENT) {
         if (!context.config.dataCollectionEnabled) {
           LogUtil.info(() => 'Failed to dispatch UniMP event, dataCollectionEnabled is false')
@@ -278,6 +296,9 @@ export class UniApp {
     }
   }
 
+  /**
+   * 直接以 UniApp 场景手动上报页面事件（仅在 NewSaaS 模式且允许采集时生效）。
+   */
   static trackUniAppPage(path: string, attributes: AttributesType = {}) {
     let context = GrowingContext.getDefaultContext() as GrowingContext
     if (!context) {
@@ -302,6 +323,9 @@ export class UniApp {
     AutotrackPage.sendPage(pageInfo)
   }
 
+  /**
+   * 解析 dispatchEvent 载荷并构造对应事件写入本地采集队列，统一以可信 appId 覆写 domain。
+   */
   private static _handleDispatchEvent(
     appId: string,
     allowIdentityWrite: boolean,
@@ -313,6 +337,7 @@ export class UniApp {
       LogUtil.debug(() => 'Ignored UniMP dispatchEvent: missing eventType for appId: ' + appId)
       return
     }
+    // 提取正整数时间戳；非法或缺失时传 0，由 EventBuilder 填充当前时间
     let timestamp = UniApp._getTimestamp(eventRecord)
 
     if (eventType === EventType.Page) {
@@ -469,6 +494,9 @@ export class UniApp {
     return undefined
   }
 
+  /**
+   * 提取合法事件属性，保留基础类型值以及由基础类型元素构成的数组（统一转为字符串数组）。
+   */
   private static _extractAttributes(raw: Object | undefined): AttributesType | undefined {
     if (raw === undefined || raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
       return undefined
