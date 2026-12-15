@@ -424,11 +424,15 @@ export class UniApp {
       if (raw.length === 0) {
         return undefined
       }
-      let parsed = JSON.parse(raw) as Object
-      if (parsed === null || parsed === undefined || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      try {
+        let parsed = JSON.parse(raw) as Object
+        if (parsed === null || parsed === undefined || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return undefined
+        }
+        return parsed as Record<string, Object>
+      } catch (_e) {
         return undefined
       }
-      return parsed as Record<string, Object>
     }
     if (typeof raw === 'object' && !Array.isArray(raw)) {
       return raw as Record<string, Object>
@@ -487,12 +491,14 @@ export class UniApp {
         let stringItems: string[] = []
         for (let j = 0; j < items.length; j++) {
           let item = items[j]
-          if (item !== undefined && item !== null) {
+          if (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean') {
             stringItems.push(String(item))
           }
         }
-        result[key] = stringItems
-        hasEntry = true
+        if (stringItems.length > 0) {
+          result[key] = stringItems
+          hasEntry = true
+        }
       }
     }
     return hasEntry ? result : undefined

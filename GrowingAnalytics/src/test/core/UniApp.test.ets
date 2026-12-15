@@ -796,6 +796,36 @@ export default function uniAppTests() {
       expect(validJson.getNumber('index')).assertEqual(2)
     })
 
+    it('attributes 数组元素仅保留原始类型并忽略非原始值与嵌套对象', 0, async () => {
+      startTestSdk(capture, true, true)
+      let perms: Map<string, boolean> = new Map()
+      perms.set(TRUSTED_APP_ID, true)
+      GrowingUniAppPlugin.configure(perms)
+
+      let nestedObj: Record<string, string> = { 'a': '1' }
+      let mixedItems: Object[] = ['ok', 42, true, nestedObj]
+      let onlyObjItems: Object[] = [nestedObj]
+      let attrs: Record<string, Object> = {
+        'tags': mixedItems,
+        'onlyObjects': onlyObjItems,
+        'nested': nestedObj
+      }
+      let payload: Record<string, Object> = {
+        'eventType': 'CUSTOM',
+        'timestamp': 1734160000750,
+        'eventName': 'attr_filter',
+        'attributes': attrs
+      }
+      GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, wrapEnvelopeString('dispatchEvent', JSON.stringify(payload)))
+      await flushMicrotasks()
+
+      expect(capture.records.length).assertEqual(1)
+      let json = new JsonParser(capture.records[0].event.data)
+      expect(json.getNestedString('attributes', 'tags')).assertEqual('ok||42||true')
+      expect(json.getNestedString('attributes', 'onlyObjects')).assertUndefined()
+      expect(json.getNestedString('attributes', 'nested')).assertUndefined()
+    })
+
     it('保留既有 trackUniAppPage 向后兼容', 0, async () => {
       startTestSdk(capture, true, true)
 
