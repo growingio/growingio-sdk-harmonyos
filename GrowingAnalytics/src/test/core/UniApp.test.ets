@@ -31,7 +31,7 @@ import EventDatabase from '../../main/ets/components/event/EventDatabase'
 import EventPersistence from '../../main/ets/components/event/EventPersistence'
 import PageEvent from '../../main/ets/components/event/PageEvent'
 import { GrowingAnalytics, GrowingUniAppPlugin } from '../../main/ets/components/interfaces/GrowingAnalytics'
-import { GrowingConfig, IgnoreFieldsAll } from '../../main/ets/components/interfaces/GrowingConfig'
+import { ConfigMode, GrowingConfig, IgnoreFieldsAll } from '../../main/ets/components/interfaces/GrowingConfig'
 import Plugins, { PluginsInterface } from '../../main/ets/components/plugins/Plugins'
 import { event_pb } from '../../main/ets/components/utils/protobuf/event_pb'
 import { JsonParser } from '../helpers/JsonParser'
@@ -92,9 +92,17 @@ function resetSdkState(): void {
 function startTestSdk(
   capture: CaptureWrotePlugin,
   idMappingEnabled: boolean = true,
-  dataCollectionEnabled: boolean = true
+  dataCollectionEnabled: boolean = true,
+  mode: ConfigMode = ConfigMode.NewSaaS
 ): GrowingContext {
-  let config = new GrowingConfig().NewSaaS('account-unimp', 'ds-unimp', 'growing.unimp')
+  let config: GrowingConfig
+  if (mode === ConfigMode.CDP) {
+    config = new GrowingConfig().CDP('account-unimp', 'ds-unimp', 'growing.unimp', 'https://cdp.example.com')
+  } else if (mode === ConfigMode.SaaS) {
+    config = new GrowingConfig().SaaS('account-unimp', 'growing.unimp')
+  } else {
+    config = new GrowingConfig().NewSaaS('account-unimp', 'ds-unimp', 'growing.unimp')
+  }
   config.idMappingEnabled = idMappingEnabled
   config.dataCollectionEnabled = false
   config.ignoreField = IgnoreFieldsAll
@@ -215,7 +223,7 @@ export default function uniAppTests() {
       expect(capture.records.length).assertEqual(1)
     })
 
-    it('SDK 未初始化或关闭采集时应静默丢弃事件与身份指令', 0, async () => {
+    it('SDK 未初始化时丢弃全部指令；关闭采集时仅拦截事件并放行身份指令', 0, async () => {
       let perms: Map<string, boolean> = new Map()
       perms.set(TRUSTED_APP_ID, true)
       GrowingUniAppPlugin.configure(perms)
@@ -226,19 +234,88 @@ export default function uniAppTests() {
         'eventName': 'before_init'
       }
       let envelope = wrapEnvelopeString('dispatchEvent', JSON.stringify(customPayload))
-      // Before init
+      // Before init: both events and identity commands dropped
       GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, envelope)
       GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, wrapEnvelopeString('setNativeUserId', 'u-before'))
       await flushMicrotasks()
       expect(capture.records.length).assertEqual(0)
 
-      // Initialized with dataCollectionEnabled = false
+      // Initialized with dataCollectionEnabled = false: events dropped, identity commands allowed
       let context = startTestSdk(capture, true, false)
       GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, envelope)
       GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, wrapEnvelopeString('setNativeUserId', 'u-disabled'))
       await flushMicrotasks()
       expect(capture.records.length).assertEqual(0)
+      expect(UserIdentifier.getUser(context)!.userId).assertEqual('u-disabled')
+
+      let idWithKey: Record<string, string> = { 'userId': 'u-disabled-2', 'userKey': 'phone' }
+      GrowingUniAppPlugin.onUniMPEvent(
+        TRUSTED_APP_ID,
+        UNIMP_BRIDGE_EVENT,
+        wrapEnvelopeString('setNativeUserIdAndUserKey', JSON.stringify(idWithKey))
+      )
+      expect(UserIdentifier.getUser(context)!.userId).assertEqual('u-disabled-2')
+      expect(UserIdentifier.getUser(context)!.userKey).assertEqual('phone')
+
+      GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, wrapEnvelopeString('clearNativeUserId', ''))
+      await flushMicrotasks()
+      expect(capture.records.length).assertEqual(0)
       expect(UserIdentifier.getUser(context)!.userId).assertEqual('')
+      expect(UserIdentifier.getUser(context)!.userKey).assertEqual('')
+    })
+
+    it('仅放行 NewSaaS 与 CDP 模式，SaaS 模式应拦截事件与身份指令', 0, async () => {
+      let customPayload: Record<string, Object> = {
+        'eventType': 'CUSTOM',
+        'timestamp': 1734160000005,
+        'eventName': 'mode_check',
+        'referralPage': '/pages/prev/index'
+      }
+      let customEnvelope = wrapEnvelopeString('dispatchEvent', JSON.stringify(customPayload))
+
+      // SaaS mode: blocked
+      let saasContext = startTestSdk(capture, true, true, ConfigMode.SaaS)
+      let perms: Map<string, boolean> = new Map()
+      perms.set(TRUSTED_APP_ID, true)
+      GrowingUniAppPlugin.configure(perms)
+
+      GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, customEnvelope)
+      GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, wrapEnvelopeString('setNativeUserId', 'u-saas'))
+      await flushMicrotasks()
+      expect(capture.records.length).assertEqual(0)
+      expect(UserIdentifier.getUser(saasContext)!.userId).assertEqual('')
+
+      // CDP mode: allowed, xcontent stripped by CDP serializer and CUSTOM omits referralPage
+      resetSdkState()
+      capture = new CaptureWrotePlugin()
+      let cdpContext = startTestSdk(capture, true, true, ConfigMode.CDP)
+      GrowingUniAppPlugin.configure(perms)
+
+      GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, wrapEnvelopeString('setNativeUserId', 'u-cdp'))
+      GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, customEnvelope)
+      let clickAttrs: Record<string, string> = { 'btn': 'submit' }
+      let clickPayload: Record<string, Object> = {
+        'eventType': 'VIEW_CLICK',
+        'timestamp': 1734160000006,
+        'path': '/pages/cdp/index',
+        'xpath': '/view[0]/button[0]',
+        'xcontent': '/0/0',
+        'attributes': clickAttrs
+      }
+      GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, wrapEnvelopeString('dispatchEvent', JSON.stringify(clickPayload)))
+      await flushMicrotasks()
+
+      expect(UserIdentifier.getUser(cdpContext)!.userId).assertEqual('u-cdp')
+      let cdpUniRecords = capture.records.filter((r: CapturedEventRecord) => r.scene === EventScene.UniApp)
+      expect(cdpUniRecords.length).assertEqual(2)
+      let cdpCustomJson = new JsonParser(cdpUniRecords[0].event.data)
+      expect(cdpCustomJson.getString('domain')).assertEqual(TRUSTED_APP_ID)
+      expect(cdpCustomJson.getString('eventName')).assertEqual('mode_check')
+      expect(cdpCustomJson.hasKey('referralPage')).assertFalse()
+      let cdpClickJson = new JsonParser(cdpUniRecords[1].event.data)
+      expect(cdpClickJson.getString('domain')).assertEqual(TRUSTED_APP_ID)
+      expect(cdpClickJson.hasKey('xcontent')).assertFalse()
+      expect(cdpClickJson.getNestedString('attributes', 'btn')).assertEqual('submit')
     })
   })
 
@@ -401,7 +478,8 @@ export default function uniAppTests() {
       perms.set(TRUSTED_APP_ID, true)
       GrowingUniAppPlugin.configure(perms)
 
-      // 1. PAGE (with forged domain & pageShowTimestamp)
+      // 1. PAGE (with forged domain, pageShowTimestamp & attributes)
+      let pageAttrs: Record<string, string> = { 'tab': 'detail' }
       let pagePayload: Record<string, Object> = {
         'eventType': 'PAGE',
         'timestamp': 1734160000100,
@@ -411,7 +489,8 @@ export default function uniAppTests() {
         'query': 'id=42',
         'title': 'Detail',
         'referralPage': '/pages/home/index',
-        'protocolType': 'unimp'
+        'protocolType': 'unimp',
+        'attributes': pageAttrs
       }
       GrowingUniAppPlugin.onUniMPEvent(
         TRUSTED_APP_ID,
@@ -419,7 +498,7 @@ export default function uniAppTests() {
         wrapEnvelopeString('dispatchEvent', JSON.stringify(pagePayload))
       )
 
-      // 2. CUSTOM with path/query/attributes
+      // 2. CUSTOM with path/query/referralPage/attributes
       let customAttrs: Record<string, string> = { 'sku': 'sku-01', 'price': '99' }
       let customPayload: Record<string, Object> = {
         'eventType': 'CUSTOM',
@@ -428,6 +507,7 @@ export default function uniAppTests() {
         'eventName': 'add_to_cart',
         'path': '/pages/detail/index',
         'query': 'id=42',
+        'referralPage': '/pages/home/index',
         'attributes': customAttrs
       }
       GrowingUniAppPlugin.onUniMPEvent(
@@ -450,7 +530,8 @@ export default function uniAppTests() {
         wrapEnvelopeString('dispatchEvent', JSON.stringify(launchPayload))
       )
 
-      // 4. VIEW_CLICK
+      // 4. VIEW_CLICK (with xcontent & attributes)
+      let clickAttrs: Record<string, string> = { 'pos': 'bottom' }
       let clickPayload: Record<string, Object> = {
         'eventType': 'VIEW_CLICK',
         'timestamp': 1734160000300,
@@ -458,9 +539,11 @@ export default function uniAppTests() {
         'path': '/pages/detail/index',
         'query': 'id=42',
         'xpath': '/view[0]/button[1]',
+        'xcontent': '/0/1',
         'textValue': 'Buy Now',
         'index': 2,
-        'hyperlink': 'https://example.com/buy'
+        'hyperlink': 'https://example.com/buy',
+        'attributes': clickAttrs
       }
       GrowingUniAppPlugin.onUniMPEvent(
         TRUSTED_APP_ID,
@@ -468,7 +551,8 @@ export default function uniAppTests() {
         wrapEnvelopeString('dispatchEvent', JSON.stringify(clickPayload))
       )
 
-      // 5. VIEW_CHANGE
+      // 5. VIEW_CHANGE (with xcontent & attributes)
+      let changeAttrs: Record<string, string> = { 'field': 'nickname' }
       let changePayload: Record<string, Object> = {
         'eventType': 'VIEW_CHANGE',
         'timestamp': 1734160000400,
@@ -476,7 +560,9 @@ export default function uniAppTests() {
         'path': '/pages/form/index',
         'query': 'step=1',
         'xpath': '/view[0]/input[0]',
-        'textValue': 'hello'
+        'xcontent': '/0/0',
+        'textValue': 'hello',
+        'attributes': changeAttrs
       }
       GrowingUniAppPlugin.onUniMPEvent(
         TRUSTED_APP_ID,
@@ -523,13 +609,15 @@ export default function uniAppTests() {
       expect(pageJson.getString('title')).assertEqual('Detail')
       expect(pageJson.getString('referralPage')).assertEqual('/pages/home/index')
       expect(pageJson.getString('protocolType')).assertEqual('unimp')
+      expect(pageJson.getNestedString('attributes', 'tab')).assertEqual('detail')
 
-      // Check CUSTOM with path/query
+      // Check CUSTOM with path/query/referralPage
       let customJson = new JsonParser(capture.records[1].event.data)
       expect(customJson.getString('eventType')).assertEqual('CUSTOM')
       expect(customJson.getString('eventName')).assertEqual('add_to_cart')
       expect(customJson.getString('path')).assertEqual('/pages/detail/index')
       expect(customJson.getString('query')).assertEqual('id=42')
+      expect(customJson.getString('referralPage')).assertEqual('/pages/home/index')
       expect(customJson.getNestedString('attributes', 'sku')).assertEqual('sku-01')
 
       // Check CUSTOM onLaunch without path/query
@@ -545,16 +633,20 @@ export default function uniAppTests() {
       expect(clickJson.getString('eventType')).assertEqual('VIEW_CLICK')
       expect(clickJson.getString('path')).assertEqual('/pages/detail/index')
       expect(clickJson.getString('xpath')).assertEqual('/view[0]/button[1]')
+      expect(clickJson.getString('xcontent')).assertEqual('/0/1')
       expect(clickJson.getString('textValue')).assertEqual('Buy Now')
       expect(clickJson.getNumber('index')).assertEqual(2)
       expect(clickJson.getString('hyperlink')).assertEqual('https://example.com/buy')
+      expect(clickJson.getNestedString('attributes', 'pos')).assertEqual('bottom')
 
       // Check VIEW_CHANGE
       let changeJson = new JsonParser(capture.records[4].event.data)
       expect(changeJson.getString('eventType')).assertEqual('VIEW_CHANGE')
       expect(changeJson.getString('path')).assertEqual('/pages/form/index')
       expect(changeJson.getString('xpath')).assertEqual('/view[0]/input[0]')
+      expect(changeJson.getString('xcontent')).assertEqual('/0/0')
       expect(changeJson.getString('textValue')).assertEqual('hello')
+      expect(changeJson.getNestedString('attributes', 'field')).assertEqual('nickname')
 
       // Check LOGIN_USER_ATTRIBUTES
       let userAttrJson = new JsonParser(capture.records[5].event.data)
@@ -671,6 +763,37 @@ export default function uniAppTests() {
       expect(threw).assertFalse()
       expect(capture.records.length).assertEqual(0)
       expect(UserIdentifier.getUser(GrowingContext.getDefaultContext()!)!.userId).assertEqual('u-keep')
+    })
+
+    it('VIEW_CLICK 的 index 应先向下取整再校验大于 0', 0, async () => {
+      startTestSdk(capture, true, true)
+      let perms: Map<string, boolean> = new Map()
+      perms.set(TRUSTED_APP_ID, true)
+      GrowingUniAppPlugin.configure(perms)
+
+      let fracZeroPayload: Record<string, Object> = {
+        'eventType': 'VIEW_CLICK',
+        'timestamp': 1734160000700,
+        'path': '/pages/list/index',
+        'xpath': '/view[0]/item[0]',
+        'index': 0.5
+      }
+      let fracValidPayload: Record<string, Object> = {
+        'eventType': 'VIEW_CLICK',
+        'timestamp': 1734160000701,
+        'path': '/pages/list/index',
+        'xpath': '/view[0]/item[1]',
+        'index': 2.9
+      }
+      GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, wrapEnvelopeString('dispatchEvent', JSON.stringify(fracZeroPayload)))
+      GrowingUniAppPlugin.onUniMPEvent(TRUSTED_APP_ID, UNIMP_BRIDGE_EVENT, wrapEnvelopeString('dispatchEvent', JSON.stringify(fracValidPayload)))
+      await flushMicrotasks()
+
+      expect(capture.records.length).assertEqual(2)
+      let zeroJson = new JsonParser(capture.records[0].event.data)
+      expect(zeroJson.hasKey('index')).assertFalse()
+      let validJson = new JsonParser(capture.records[1].event.data)
+      expect(validJson.getNumber('index')).assertEqual(2)
     })
 
     it('保留既有 trackUniAppPage 向后兼容', 0, async () => {

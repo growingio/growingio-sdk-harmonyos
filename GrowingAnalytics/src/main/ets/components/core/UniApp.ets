@@ -47,6 +47,7 @@ class UniMPBridgePageEvent extends Event {
     title: string | undefined,
     referralPage: string | undefined,
     protocolType: string | undefined,
+    attributes: AttributesType | undefined,
     timestamp: number,
     domain: string,
     context: GrowingContext
@@ -57,6 +58,7 @@ class UniMPBridgePageEvent extends Event {
     event.title = title
     event.referralPage = referralPage
     event.protocolType = protocolType && protocolType.length > 0 ? protocolType : UNIMP_DEFAULT_PROTOCOL_TYPE
+    event.attributes = attributes
     event.orientation = DeviceInfo.orientation
     event.timestamp = timestamp
     event.domain = domain
@@ -69,11 +71,13 @@ class UniMPBridgeCustomEvent extends Event {
   eventName: string = ''
   path: string | undefined = undefined
   query: string | undefined = undefined
+  referralPage: string | undefined = undefined
 
   static create(
     eventName: string,
     path: string | undefined,
     query: string | undefined,
+    referralPage: string | undefined,
     attributes: AttributesType | undefined,
     timestamp: number,
     domain: string,
@@ -83,6 +87,9 @@ class UniMPBridgeCustomEvent extends Event {
     event.eventName = eventName
     event.path = path
     event.query = query
+    if (context.config.mode === ConfigMode.NewSaaS && referralPage !== undefined && referralPage.length > 0) {
+      event.referralPage = referralPage
+    }
     event.attributes = attributes
     event.timestamp = timestamp
     event.domain = domain
@@ -95,6 +102,7 @@ class UniMPBridgeViewElementEvent extends Event {
   path: string | undefined = undefined
   query: string | undefined = undefined
   xpath: string | undefined = undefined
+  xcontent: string | undefined = undefined
   textValue: string | undefined = undefined
   index: number | undefined = undefined
   hyperlink: string | undefined = undefined
@@ -104,9 +112,11 @@ class UniMPBridgeViewElementEvent extends Event {
     path: string,
     query: string | undefined,
     xpath: string,
+    xcontent: string | undefined,
     textValue: string | undefined,
     index: number | undefined,
     hyperlink: string | undefined,
+    attributes: AttributesType | undefined,
     timestamp: number,
     domain: string,
     context: GrowingContext
@@ -115,9 +125,11 @@ class UniMPBridgeViewElementEvent extends Event {
     event.path = path
     event.query = query
     event.xpath = xpath
+    event.xcontent = xcontent
     event.textValue = textValue
     event.index = index
     event.hyperlink = hyperlink
+    event.attributes = attributes
     event.timestamp = timestamp
     event.domain = domain
     event.eventType = eventType
@@ -179,9 +191,11 @@ export class UniApp {
         return
       }
       if (typeof appId !== 'string' || appId.length === 0) {
+        LogUtil.debug(() => 'Ignored UniMP event: empty or invalid appId')
         return
       }
       if (!UniApp._permissions.has(appId)) {
+        LogUtil.debug(() => 'Ignored UniMP event: appId is not in whitelist: ' + appId)
         return
       }
       let allowIdentityWrite: boolean = UniApp._permissions.get(appId) === true
@@ -195,54 +209,69 @@ export class UniApp {
         LogUtil.info(() => 'Failed to dispatch UniMP event, default context is undefined')
         return
       }
-      if (!context.config.dataCollectionEnabled) {
-        LogUtil.info(() => 'Failed to dispatch UniMP event, dataCollectionEnabled is false')
+      if (context.config.mode !== ConfigMode.NewSaaS && context.config.mode !== ConfigMode.CDP) {
+        LogUtil.info(() => 'Failed to dispatch UniMP event, only NewSaaS and CDP modes are supported')
         return
       }
 
       let envelope = UniApp._parseRecord(data)
       if (!envelope) {
+        LogUtil.debug(() => 'Ignored UniMP event: invalid envelope payload for appId: ' + appId)
         return
       }
       let messageType = UniApp._getNonEmptyString(envelope, 'messageType')
       if (!messageType) {
+        LogUtil.debug(() => 'Ignored UniMP event: missing messageType for appId: ' + appId)
         return
       }
       let payloadRaw: Object | string | undefined = envelope['data']
 
       if (messageType === MESSAGE_TYPE_DISPATCH_EVENT) {
+        if (!context.config.dataCollectionEnabled) {
+          LogUtil.info(() => 'Failed to dispatch UniMP event, dataCollectionEnabled is false')
+          return
+        }
         let eventRecord = UniApp._parseRecord(payloadRaw)
         if (!eventRecord) {
+          LogUtil.debug(() => 'Ignored UniMP event: invalid dispatchEvent data for appId: ' + appId)
           return
         }
         UniApp._handleDispatchEvent(appId, allowIdentityWrite, eventRecord, context)
       } else if (messageType === MESSAGE_TYPE_SET_NATIVE_USER_ID) {
         if (!allowIdentityWrite) {
+          LogUtil.debug(() => 'Ignored UniMP setNativeUserId: identity write not permitted for appId: ' + appId)
           return
         }
         if (typeof payloadRaw !== 'string' || payloadRaw.length === 0) {
+          LogUtil.debug(() => 'Ignored UniMP setNativeUserId: empty or non-string userId for appId: ' + appId)
           return
         }
         UserIdentifier.setLoginUserId(payloadRaw, '', context)
       } else if (messageType === MESSAGE_TYPE_SET_NATIVE_USER_ID_AND_USER_KEY) {
         if (!allowIdentityWrite) {
+          LogUtil.debug(() => 'Ignored UniMP setNativeUserIdAndUserKey: identity write not permitted for appId: ' + appId)
           return
         }
         let identityPayload = UniApp._parseRecord(payloadRaw)
         if (!identityPayload) {
+          LogUtil.debug(() => 'Ignored UniMP setNativeUserIdAndUserKey: invalid payload for appId: ' + appId)
           return
         }
         let userId = UniApp._getNonEmptyString(identityPayload, 'userId')
         if (!userId) {
+          LogUtil.debug(() => 'Ignored UniMP setNativeUserIdAndUserKey: missing userId for appId: ' + appId)
           return
         }
         let userKey = UniApp._getString(identityPayload, 'userKey') ?? ''
         UserIdentifier.setLoginUserId(userId, userKey, context)
       } else if (messageType === MESSAGE_TYPE_CLEAR_NATIVE_USER_ID) {
         if (!allowIdentityWrite) {
+          LogUtil.debug(() => 'Ignored UniMP clearNativeUserId: identity write not permitted for appId: ' + appId)
           return
         }
         UserIdentifier.setLoginUserId('', '', context)
+      } else {
+        LogUtil.debug(() => 'Ignored UniMP event: unknown messageType: ' + messageType)
       }
     } catch (e) {
       LogUtil.error(() => 'Failed to handle UniMP event: ' + String(e))
@@ -281,6 +310,7 @@ export class UniApp {
   ): void {
     let eventType = UniApp._getNonEmptyString(eventRecord, 'eventType')
     if (!eventType) {
+      LogUtil.debug(() => 'Ignored UniMP dispatchEvent: missing eventType for appId: ' + appId)
       return
     }
     let timestamp = UniApp._getTimestamp(eventRecord)
@@ -288,6 +318,7 @@ export class UniApp {
     if (eventType === EventType.Page) {
       let path = UniApp._getNonEmptyString(eventRecord, 'path')
       if (!path) {
+        LogUtil.debug(() => 'Ignored UniMP PAGE event: missing path for appId: ' + appId)
         return
       }
       let pageEvent = UniMPBridgePageEvent.create(
@@ -296,6 +327,7 @@ export class UniApp {
         UniApp._getNonEmptyString(eventRecord, 'title'),
         UniApp._getNonEmptyString(eventRecord, 'referralPage'),
         UniApp._getNonEmptyString(eventRecord, 'protocolType'),
+        UniApp._extractAttributes(eventRecord['attributes']),
         timestamp,
         appId,
         context
@@ -304,12 +336,14 @@ export class UniApp {
     } else if (eventType === EventType.Custom) {
       let eventName = UniApp._getNonEmptyString(eventRecord, 'eventName')
       if (!eventName) {
+        LogUtil.debug(() => 'Ignored UniMP CUSTOM event: missing eventName for appId: ' + appId)
         return
       }
       let customEvent = UniMPBridgeCustomEvent.create(
         eventName,
         UniApp._getNonEmptyString(eventRecord, 'path'),
         UniApp._getNonEmptyString(eventRecord, 'query'),
+        UniApp._getNonEmptyString(eventRecord, 'referralPage'),
         UniApp._extractAttributes(eventRecord['attributes']),
         timestamp,
         appId,
@@ -320,6 +354,7 @@ export class UniApp {
       let path = UniApp._getNonEmptyString(eventRecord, 'path')
       let xpath = UniApp._getNonEmptyString(eventRecord, 'xpath')
       if (!path || !xpath) {
+        LogUtil.debug(() => 'Ignored UniMP VIEW_CLICK event: missing path or xpath for appId: ' + appId)
         return
       }
       let clickEvent = UniMPBridgeViewElementEvent.create(
@@ -327,9 +362,11 @@ export class UniApp {
         path,
         UniApp._getNonEmptyString(eventRecord, 'query'),
         xpath,
+        UniApp._getNonEmptyString(eventRecord, 'xcontent'),
         UniApp._getNonEmptyString(eventRecord, 'textValue'),
         UniApp._getPositiveInt(eventRecord, 'index'),
         UniApp._getNonEmptyString(eventRecord, 'hyperlink'),
+        UniApp._extractAttributes(eventRecord['attributes']),
         timestamp,
         appId,
         context
@@ -339,6 +376,7 @@ export class UniApp {
       let path = UniApp._getNonEmptyString(eventRecord, 'path')
       let xpath = UniApp._getNonEmptyString(eventRecord, 'xpath')
       if (!path || !xpath) {
+        LogUtil.debug(() => 'Ignored UniMP VIEW_CHANGE event: missing path or xpath for appId: ' + appId)
         return
       }
       let changeEvent = UniMPBridgeViewElementEvent.create(
@@ -346,9 +384,11 @@ export class UniApp {
         path,
         UniApp._getNonEmptyString(eventRecord, 'query'),
         xpath,
+        UniApp._getNonEmptyString(eventRecord, 'xcontent'),
         UniApp._getNonEmptyString(eventRecord, 'textValue'),
         undefined,
         undefined,
+        UniApp._extractAttributes(eventRecord['attributes']),
         timestamp,
         appId,
         context
@@ -356,10 +396,12 @@ export class UniApp {
       AnalyticsCore.writeEventToDisk(changeEvent, context, EventScene.UniApp)
     } else if (eventType === EventType.LoginUserAttributes) {
       if (!allowIdentityWrite) {
+        LogUtil.debug(() => 'Ignored UniMP LOGIN_USER_ATTRIBUTES: identity write not permitted for appId: ' + appId)
         return
       }
       let attributes = UniApp._extractAttributes(eventRecord['attributes'])
       if (!attributes) {
+        LogUtil.debug(() => 'Ignored UniMP LOGIN_USER_ATTRIBUTES: missing or empty attributes for appId: ' + appId)
         return
       }
       let userAttrsEvent = UniMPBridgeLoginUserAttributesEvent.create(
@@ -369,6 +411,8 @@ export class UniApp {
         context
       )
       AnalyticsCore.writeEventToDisk(userAttrsEvent, context, EventScene.UniApp)
+    } else {
+      LogUtil.debug(() => 'Ignored UniMP dispatchEvent: unknown eventType: ' + eventType)
     }
   }
 
@@ -412,8 +456,11 @@ export class UniApp {
 
   private static _getPositiveInt(record: Record<string, Object>, key: string): number | undefined {
     let val = record[key]
-    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
-      return Math.floor(val)
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      let floored = Math.floor(val)
+      if (floored > 0) {
+        return floored
+      }
     }
     return undefined
   }
