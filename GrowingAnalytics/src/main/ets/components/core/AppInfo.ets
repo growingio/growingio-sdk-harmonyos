@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 
-// @doc-impl DeviceInfo.md
 
 import bundleManager from '@ohos.bundle.bundleManager'
 

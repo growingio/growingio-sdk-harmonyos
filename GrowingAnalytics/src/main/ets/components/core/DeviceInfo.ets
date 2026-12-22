@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 
-// @doc-impl DeviceInfo.md
 
 import deviceInfo from '@ohos.deviceInfo'
 import display from '@ohos.display'

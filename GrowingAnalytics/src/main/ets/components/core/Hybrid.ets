@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 
-// @doc-impl Hybrid.md
 
 import webview from '@ohos.web.webview'
 

@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 
-// @doc-impl ViewImpression.md
 
 import { AttributesType } from '../utils/Constants'
 

@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 
-// @doc-impl GrowingConfig.md
 
 import { GrowingImpressionConfig } from './GrowingImpression'
 import { PluginsInterface } from '../plugins/Plugins'
