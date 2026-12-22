@@ -1,37 +1,37 @@
 # GrowingAnalytics 模块指南
 
-核心分析 SDK，包名 `@growingio/analytics`，公开入口为 `index.ets`。本文件只记录长期约束；版本、完整 API 和参数说明不复制到这里。
+核心分析 SDK（`@growingio/analytics`），公开入口为 `index.ets`。
 
 ## 代码入口
 
-- `src/main/ets/components/interfaces/`：公开 API 与配置。
-- `src/main/ets/components/core/`：初始化、上下文、用户标识、Session、网络和平台适配。
-- `src/main/ets/components/event/`：事件构建、持久化与发送。
-- `src/main/ets/components/autotrack/`：页面、点击和元素曝光自动采集。
-- `src/main/ets/components/hybrid/`，以及 core 中的 Hybrid / Flutter：外部入口适配。
-- `src/test/`：Hypium 单元测试，新增测试文件在 `List.test.ets` 注册。
+- `src/main/ets/components/interfaces/`：公开 API（`GrowingAnalytics`）、配置（`GrowingConfig`）、曝光配置
+- `src/main/ets/components/core/`：`AnalyticsCore`、多实例 `Context`、`Session`、`DeviceInfo`、`UserIdentifier`、`Network`、`EventTimer`、`Hybrid`、`Flutter`、`ForceLogin`
+- `src/main/ets/components/event/`：事件模型、`EventBuilder`、`EventPersistence`（RDB）、`EventSender`、Protobuf/JSON 编码
+- `src/main/ets/components/autotrack/`：无埋点页面（`AutotrackPage`）、点击（`AutotrackClick`）、元素曝光（`ViewImpression`）
+- `src/main/ets/components/circle/`、`mobileDebugger/`、`plugins/`、`utils/`：圈选、移动调试、插件接口与并发/加密工具
+- `src/test/`：Hypium 单元测试（新增测试文件必须在 `src/test/List.test.ets` 注册）
 
-## 修改约束
+## 核心设计约束
 
-1. 修改核心模块前阅读 `../docs/sdk-critical-rules.md`，按 `../docs/sdk-doc-routing.md` 定位对应模块文档。
-2. 初始化前不得采集、存储或发起网络请求；数据库和网络 IO 不阻塞主线程。
-3. 新事件路径遵循 `dataCollectionEnabled`，新增采集字段检查 `ignoreField` 和权限影响。
-4. 明确 NewSaaS / SaaS / CDP 各自是否受影响，不默认把单产品线需求扩展到全部模式。
-5. 事件成功上报后删除，失败保留重试；注意并发发送和事件顺序，避免重复上报。
-6. 公开 API 仅通过 `index.ets` 导出，并同步声明、`obfuscation-rules.txt`、公开文档和测试。
-7. 行为变化时同步 `../docs/GrowingAnalytics/` 中对应文档，不在本文件重复维护 API 清单。
-8. 元素曝光仅支持 NewSaaS，受 `autotrackEnabled` 和 `viewImpressionEnabled` 控制。
+1. **初始化与开关拦截**：`start()` 前禁止任何采集、RDB 读写或网络行为；新增任何采集路径必须校验 `config.dataCollectionEnabled`，新增设备/环境字段须评估 `ignoreField` 位掩码支持。
+2. **异步管道与不重复上报**：序列化/压缩（`@Concurrent`）与 RDB/RCP 网络 IO 均在后台执行；单批上限 500 条 / 2MB；HTTP 2xx/3xx 成功后从 RDB 物理删除，失败保留并走退避重试，由 `isUploading` 防止并发重发。
+3. **多 Tracker 隔离**：状态按 `trackerId` / `GrowingContext` 隔离，不将主 Tracker 状态硬编码为全局唯一（注意静态集合对子 Tracker 的遍历与清理）。
+4. **公开 API 变更必查**：同步 `index.ets` 导出、`GrowingConfig.copy()`、类型签名、`obfuscation-rules.txt` / `consumer-rules.txt`、`README*.md` 及对应单测。
 
-API 与行为以源码及以下文档为准：
+## 三种模式（NewSaaS / CDP / SaaS）差异速查
 
-- `../docs/GrowingAnalytics/interfaces/GrowingAnalytics.md`
-- `../docs/GrowingAnalytics/interfaces/GrowingConfig.md`
-- `../docs/GrowingAnalytics/core/AnalyticsCore.md`
-- `../docs/GrowingAnalytics/event/Event.md`
-- `../docs/GrowingAnalytics/autotrack/ViewImpression.md`
+修改逻辑前先确认目标模式，严禁把单产品线需求无意扩散到全部模式：
 
-## 验证
+| 维度 | NewSaaS | CDP | SaaS |
+| :--- | :--- | :--- | :--- |
+| 数据编码 | Protobuf（可降级 JSON）+ Snappy + XOR | 同 NewSaaS | 纯 JSON + Snappy + XOR；点击支持 `mergeSaaSClick` 分组合并 |
+| 无埋点路径 | 标准 XPath | CDP/SaaS XPath 格式，携带 `pageShowTimestamp` | 同 CDP |
+| 会话附加事件 | `VISIT` / `APP_CLOSED` | 同 NewSaaS | 初始化/刷新 Session 按需补发 `SaaSVisitorEvent`、`FakePageEvent` |
+| 专有能力 | 支持 `ViewImpression`（需同时开启 `autotrackEnabled`）与 `ForceLogin` | 不支持曝光采集 | 不支持曝光采集；Hybrid 含 SaaS 脚本注入分支 |
 
-- 源码修改至少构建 GrowingAnalytics HAR。
-- 事件、存储、网络、Session 和用户标识修改还需运行 GrowingAnalytics Hypium 测试。
-- 构建命令见 `../docs/sdk-build-commands.md`；交付验证与审查分别使用 `verification-before-completion` 和 `../docs/sdk-review-checklist.md`。
+## 单元测试与验证约定
+
+- 测试文件位于 `src/test/<Module>.test.ets`，新增文件后**必须注册到 `src/test/List.test.ets`**。
+- 复用 `src/test/doubles/` 与 `src/test/helpers/TestBuilders.ets`；在 `beforeEach` / `afterEach` 中重置 `AnalyticsCore`、`GrowingContext`、`Session._reset()` 等全局静态状态。
+- 核心路径变更需按影响面覆盖：Protobuf vs JSON、压缩/加密开关组合、`dataCollectionEnabled = false` 拦截及失败重试；异步链路使用等待钩子或同步执行器，不用固定 `setTimeout` 猜时序。
+- 改源码至少运行 `python3 scripts/sdk_verify.py build GrowingAnalytics`；触及事件、存储、网络、Session、用户标识或配置时必须运行 `python3 scripts/sdk_verify.py test`。

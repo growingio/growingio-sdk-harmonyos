@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 
-// @doc-impl UserIdentifier.md
 
 import GrowingContext from './Context'
 import DeviceInfo from './DeviceInfo'

@@ -20,7 +20,7 @@ description: Use when the user asks to create a Jira release ticket, tag a versi
 - 按 SemVer 和用户决定更新版本，同步对应 CHANGELOG 与公开文档。版本号需同时改 `oh-package.json5` 与模块根目录的 `BuildProfile.ets`（`HAR_VERSION`）；GrowingAnalytics 的 `README.md` / `README_CDP.md` / `README_SaaS.md` 都有「最新版本」与「MD5 值」两行。
 - `oh-package.json5` 的 `author` 必须是对象，且至少包含 `url` 或 `email`（如 `{"name": "GrowingIO", "url": "https://www.growingio.com"}`）。纯字符串会被 OHPM 中心仓以 400 `no author url or author email` 拒绝发布。
 - 检查分支、工作区和待发布 diff，不混入无关本地修改。
-- 完成 `verification-before-completion` 要求的测试和构建；存在失败时明确阻塞，不发布了再验证。
+- 运行 `python3 scripts/sdk_verify.py all` 完成构建、单测与混淆规则校验；存在新增失败时明确阻塞，不发布了再验证。
 
 ## 2. Jira 发版单
 
@@ -40,7 +40,7 @@ jira-ticket release create
 
 检查根 `build-profile.json5` 的 `app.signingConfigs`，确认 `storeFile`、`keyAlias`、`profile`、`certpath` 等签名材料已配置。不要读取或打印密码。签名缺失时停止，不用未签名 HAR 代替。
 
-在仓库根目录逐个构建：
+在仓库根目录逐个构建（或运行 `python3 scripts/sdk_verify.py release`）：
 
 ```bash
 /Applications/DevEco-Studio.app/Contents/tools/node/bin/node \
